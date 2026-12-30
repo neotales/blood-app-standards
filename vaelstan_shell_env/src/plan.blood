@@ -1,0 +1,379 @@
+namespace vaelstan.shell_env;
+
+/// Schema version for shell-env plans.
+pub fn schema_version() -> u64 { 1 }
+
+/// Supported shells for opt-in directory environment integration.
+@derive(Copy, Eq, Hash)
+pub enum Shell {
+    Bash,
+    Zsh,
+    Fish,
+    PowerShell,
+    Nushell,
+}
+
+pub fn Shell.parse(value: str) -> Option<Shell> {
+    if value == "bash" { return .Some(Shell.Bash) }
+    if value == "zsh" { return .Some(Shell.Zsh) }
+    if value == "fish" { return .Some(Shell.Fish) }
+    if value == "powershell" || value == "pwsh" { return .Some(Shell.PowerShell) }
+    if value == "nushell" || value == "nu" { return .Some(Shell.Nushell) }
+    .None
+}
+
+pub fn Shell.as_str(sh: Shell) -> str {
+    match sh {
+        Shell.Bash => "bash",
+        Shell.Zsh => "zsh",
+        Shell.Fish => "fish",
+        Shell.PowerShell => "powershell",
+        Shell.Nushell => "nushell",
+    }
+}
+
+/// Stable error kind for shell-env plan validation.
+@derive(Copy, Eq, Hash)
+pub enum ShellEnvErrorKind {
+    EmptyPlan,
+    InvalidName,
+    ReservedName,
+    ControlCharacter,
+    NotAbsolute,
+    DuplicateRoot,
+    DuplicateOperation,
+    EmptyEntries,
+    InvalidPathSeparator,
+}
+
+pub fn ShellEnvErrorKind.as_str(k: ShellEnvErrorKind) -> str {
+    match k {
+        ShellEnvErrorKind.EmptyPlan => "empty_plan",
+        ShellEnvErrorKind.InvalidName => "invalid_name",
+        ShellEnvErrorKind.ReservedName => "reserved_name",
+        ShellEnvErrorKind.ControlCharacter => "control_character",
+        ShellEnvErrorKind.NotAbsolute => "not_absolute",
+        ShellEnvErrorKind.DuplicateRoot => "duplicate_root",
+        ShellEnvErrorKind.DuplicateOperation => "duplicate_operation",
+        ShellEnvErrorKind.EmptyEntries => "empty_entries",
+        ShellEnvErrorKind.InvalidPathSeparator => "invalid_path_separator",
+    }
+}
+
+/// Structured validation error. Never contains environment variable values.
+@derive(Eq)
+pub struct ShellEnvError {
+    pub kind: ShellEnvErrorKind,
+    pub detail: str,
+}
+
+pub fn ShellEnvError.message(err: ShellEnvError) -> str {
+    let k = err.kind.as_str()
+    let d = err.detail
+    "$k: $d"
+}
+
+priv fn has_control_char(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 32 || b == 127 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ascii_upper(s: str) -> str {
+    let out = std.text.Builder.with_capacity(s.len())
+    for c in s.chars() {
+        if c >= 97 && c <= 122 {
+            let _ = out.push_scalar(c - 32)
+        } else {
+            let _ = out.push_scalar(c)
+        }
+    }
+    out.to_str()
+}
+
+priv fn is_reserved_env_name(name: str) -> bool {
+    let u = ascii_upper(name)
+    if u.starts_with("__AS_SHELLENV_") {
+        return true
+    }
+    u == "PATH"
+        || u == "PWD"
+        || u == "OLDPWD"
+        || u == "PROMPT_COMMAND"
+        || u == "PS1"
+        || u == "PS2"
+        || u == "PS4"
+        || u == "IFS"
+        || u == "_"
+        || u == "CHPWD_FUNCTIONS"
+        || u == "PRECMD_FUNCTIONS"
+}
+
+/// A validated environment variable name (`[A-Za-z_][A-Za-z0-9_]*`, non-reserved).
+@derive(Eq, Hash)
+pub struct EnvName {
+    pub value: str,
+}
+
+pub fn EnvName.new(value: str) -> EnvName fails { ShellEnvError } {
+    if value.is_empty() {
+        fail ShellEnvError { kind: ShellEnvErrorKind.InvalidName, detail: "environment variable name must not be empty" }
+    }
+    if has_control_char(value) {
+        fail ShellEnvError { kind: ShellEnvErrorKind.ControlCharacter, detail: "environment variable name contains control character" }
+    }
+    let first = value.byte(0)
+    let first_ok = (first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z') || first == '_'
+    if !first_ok {
+        fail ShellEnvError { kind: ShellEnvErrorKind.InvalidName, detail: "invalid environment variable name \"$value\"" }
+    }
+    for i in 1..value.len() {
+        let b = value.byte(i)
+        let ok = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+        if !ok {
+            fail ShellEnvError { kind: ShellEnvErrorKind.InvalidName, detail: "invalid environment variable name \"$value\"" }
+        }
+    }
+    if is_reserved_env_name(value) {
+        fail ShellEnvError { kind: ShellEnvErrorKind.ReservedName, detail: "reserved environment variable name \"$value\"" }
+    }
+    EnvName { value: value.clone() }
+}
+
+/// One declarative environment operation within a root rule.
+@derive(Eq)
+pub enum EnvOp {
+    Set { name: EnvName, value: str },
+    Unset { name: EnvName },
+    PathPrepend { entries: Vec<str> },
+    PathAppend { entries: Vec<str> },
+    PathRemove { entries: Vec<str> },
+}
+
+/// Operations bound to a single explicit absolute root directory.
+@derive(Eq)
+pub struct RootRule {
+    pub root: str,
+    pub ops: Vec<EnvOp>,
+}
+
+/// A declarative shell-environment plan.
+@derive(Eq)
+pub struct ShellPlan {
+    pub roots: Vec<RootRule>,
+}
+
+/// A validated plan safe to summarize and render.
+@derive(Eq)
+pub struct ValidatedPlan {
+    pub roots: Vec<RootRule>,
+}
+
+/// Safe summary line for a single operation (never contains values or paths).
+@derive(Eq)
+pub struct OpSummary {
+    pub kind: str,
+    pub name: Option<str>,
+    pub count: u64,
+}
+
+/// Safe summary of one root rule.
+@derive(Eq)
+pub struct RootSummary {
+    pub root: str,
+    pub ops: Vec<OpSummary>,
+}
+
+/// Safe plan summary (structurally incapable of containing variable values).
+@derive(Eq)
+pub struct PlanSummary {
+    pub schema_version: u64,
+    pub roots: Vec<RootSummary>,
+}
+
+priv fn is_absolute_path(p: str) -> bool {
+    if p.is_empty() {
+        return false
+    }
+    if p.byte(0) == '/' {
+        return true
+    }
+    // Windows drive letter C:\ or C:/
+    if p.len() >= 3 {
+        let c0 = p.byte(0)
+        let is_drive = (c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z')
+        if is_drive && p.byte(1) == ':' && (p.byte(2) == '\\' || p.byte(2) == '/') {
+            return true
+        }
+    }
+    false
+}
+
+priv fn validate_path_entries(entries: [str], shell: Shell) -> Vec<str> fails { ShellEnvError } {
+    if entries.len() == 0 {
+        fail ShellEnvError { kind: ShellEnvErrorKind.EmptyEntries, detail: "path operation requires at least one entry" }
+    }
+    let sep: u8 = match shell {
+        Shell.PowerShell => ';',
+        _ => ':',
+    }
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = Vec.with_capacity(entries.len())
+    for i in 0..entries.len() {
+        let raw = entries[i]
+        if has_control_char(raw) {
+            fail ShellEnvError { kind: ShellEnvErrorKind.ControlCharacter, detail: "path entry contains control character" }
+        }
+        if !is_absolute_path(raw) {
+            fail ShellEnvError { kind: ShellEnvErrorKind.NotAbsolute, detail: "path entry \"$raw\" must be absolute" }
+        }
+        for bi in 0..raw.len() {
+            if raw.byte(bi) == sep {
+                fail ShellEnvError { kind: ShellEnvErrorKind.InvalidPathSeparator, detail: "path entry contains list separator" }
+            }
+        }
+        let norm = std.path.normalize(raw)
+        if !seen.contains(norm) {
+            seen.insert(norm.clone())
+            out.push(move norm)
+        }
+    }
+    out
+}
+
+/// Validate a plan for `shell`. Enforces absolute roots, no control characters,
+/// non-reserved variable names, at most one scalar op per variable per root,
+/// and at most one path op per root.
+pub fn ShellPlan.validate_for(plan: ShellPlan, shell: Shell) -> ValidatedPlan fails { ShellEnvError } {
+    if plan.roots.is_empty() {
+        fail ShellEnvError { kind: ShellEnvErrorKind.EmptyPlan, detail: "plan must declare at least one root" }
+    }
+    let seen_roots: Set<str> = Set.new()
+    let clean_roots: Vec<RootRule> = Vec.with_capacity(plan.roots.len())
+
+    for ri in 0..plan.roots.len() {
+        let rule = plan.roots[ri]
+        if has_control_char(rule.root) {
+            fail ShellEnvError { kind: ShellEnvErrorKind.ControlCharacter, detail: "root path contains control character" }
+        }
+        if !is_absolute_path(rule.root) {
+            let r = rule.root
+            fail ShellEnvError { kind: ShellEnvErrorKind.NotAbsolute, detail: "root \"$r\" must be an absolute path" }
+        }
+        let norm_root = std.path.normalize(rule.root)
+        if seen_roots.contains(norm_root) {
+            fail ShellEnvError { kind: ShellEnvErrorKind.DuplicateRoot, detail: "duplicate root \"$norm_root\"" }
+        }
+        seen_roots.insert(norm_root.clone())
+
+        let seen_vars: Set<str> = Set.new()
+        let seen_path_op = false
+        let clean_ops: Vec<EnvOp> = Vec.with_capacity(rule.ops.len())
+
+        for oi in 0..rule.ops.len() {
+            match rule.ops[oi] {
+                EnvOp.Set { name, value } => {
+                    let valid_name = EnvName.new(name.value)?
+                    if has_control_char(value) {
+                        let vn = valid_name.value
+                        fail ShellEnvError { kind: ShellEnvErrorKind.ControlCharacter, detail: "value for $vn contains control character" }
+                    }
+                    let key = ascii_upper(valid_name.value)
+                    if seen_vars.contains(key) {
+                        let vn = valid_name.value
+                        fail ShellEnvError { kind: ShellEnvErrorKind.DuplicateOperation, detail: "duplicate operation for variable $vn" }
+                    }
+                    seen_vars.insert(move key)
+                    clean_ops.push(EnvOp.Set { name: move valid_name, value: value.clone() })
+                },
+                EnvOp.Unset { name } => {
+                    let valid_name = EnvName.new(name.value)?
+                    let key = ascii_upper(valid_name.value)
+                    if seen_vars.contains(key) {
+                        let vn = valid_name.value
+                        fail ShellEnvError { kind: ShellEnvErrorKind.DuplicateOperation, detail: "duplicate operation for variable $vn" }
+                    }
+                    seen_vars.insert(move key)
+                    clean_ops.push(EnvOp.Unset { name: move valid_name })
+                },
+                EnvOp.PathPrepend { entries } => {
+                    if seen_path_op {
+                        fail ShellEnvError { kind: ShellEnvErrorKind.DuplicateOperation, detail: "at most one PATH operation is allowed per root" }
+                    }
+                    seen_path_op = true
+                    let clean_entries = validate_path_entries(entries.view_of(), shell)?
+                    clean_ops.push(EnvOp.PathPrepend { entries: move clean_entries })
+                },
+                EnvOp.PathAppend { entries } => {
+                    if seen_path_op {
+                        fail ShellEnvError { kind: ShellEnvErrorKind.DuplicateOperation, detail: "at most one PATH operation is allowed per root" }
+                    }
+                    seen_path_op = true
+                    let clean_entries = validate_path_entries(entries.view_of(), shell)?
+                    clean_ops.push(EnvOp.PathAppend { entries: move clean_entries })
+                },
+                EnvOp.PathRemove { entries } => {
+                    if seen_path_op {
+                        fail ShellEnvError { kind: ShellEnvErrorKind.DuplicateOperation, detail: "at most one PATH operation is allowed per root" }
+                    }
+                    seen_path_op = true
+                    let clean_entries = validate_path_entries(entries.view_of(), shell)?
+                    clean_ops.push(EnvOp.PathRemove { entries: move clean_entries })
+                },
+            }
+        }
+        clean_roots.push(RootRule { root: move norm_root, ops: move clean_ops })
+    }
+
+    ValidatedPlan { roots: move clean_roots }
+}
+
+/// Produce a safe, value-free summary of the validated plan.
+pub fn ValidatedPlan.summary(plan: ValidatedPlan) -> PlanSummary {
+    let out_roots: Vec<RootSummary> = Vec.with_capacity(plan.roots.len())
+    for ri in 0..plan.roots.len() {
+        let r = plan.roots[ri]
+        let out_ops: Vec<OpSummary> = Vec.with_capacity(r.ops.len())
+        for oi in 0..r.ops.len() {
+            match r.ops[oi] {
+                EnvOp.Set { name, .. } => out_ops.push(OpSummary { kind: "set", name: .Some(name.value.clone()), count: 1 }),
+                EnvOp.Unset { name } => out_ops.push(OpSummary { kind: "unset", name: .Some(name.value.clone()), count: 1 }),
+                EnvOp.PathPrepend { entries } => out_ops.push(OpSummary { kind: "path-prepend", name: .None, count: entries.len() }),
+                EnvOp.PathAppend { entries } => out_ops.push(OpSummary { kind: "path-append", name: .None, count: entries.len() }),
+                EnvOp.PathRemove { entries } => out_ops.push(OpSummary { kind: "path-remove", name: .None, count: entries.len() }),
+            }
+        }
+        out_roots.push(RootSummary { root: r.root.clone(), ops: move out_ops })
+    }
+    PlanSummary { schema_version: schema_version(), roots: move out_roots }
+}
+
+/// Render a value-free human-readable `check` report for `shell`.
+pub fn PlanSummary.format(summary: PlanSummary, shell: Shell) -> str {
+    let out = std.text.Builder.new()
+    let sh = shell.as_str()
+    let ver = summary.schema_version
+    let rc = summary.roots.len()
+    out.push_str("ok shell=$sh schema_version=$ver roots=$rc\n")
+    for ri in 0..summary.roots.len() {
+        let rs = summary.roots[ri]
+        let rpath = rs.root
+        out.push_str("root $rpath\n")
+        for oi in 0..rs.ops.len() {
+            let op = rs.ops[oi]
+            let kind = op.kind
+            match op.name {
+                .Some(n) => out.push_str("  $kind $n\n"),
+                .None => {
+                    let c = op.count
+                    out.push_str("  $kind ($c entries)\n")
+                },
+            }
+        }
+    }
+    out.to_str()
+}

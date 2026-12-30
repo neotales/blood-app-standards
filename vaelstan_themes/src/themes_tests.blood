@@ -1,0 +1,70 @@
+namespace vaelstan.themes;
+
+test "builtin_themes_count_and_validation" {
+    let themes = builtin_themes()?
+    assert themes.len() == 22
+    let pack = pack_themes()?
+    assert pack.len() == 30
+    let all = all_themes()?
+    assert all.len() == 52
+}
+
+test "builtin_and_all_generated_parity" {
+    check_builtin_generated_parity()?
+    check_all_generated_parity()?
+}
+
+test "css_gzip_budget_under_4096" {
+    let core_css = embedded_css_snapshot()
+    let core_gz = std.compress.gzip.compress_level(std.bytes.of_str(core_css).view_of(), 9)
+    assert core_gz.len() <= 4096
+    let pack_css = embedded_pack_css_snapshot()
+    let pack_gz = std.compress.gzip.compress_level(std.bytes.of_str(pack_css).view_of(), 9)
+    assert pack_gz.len() <= 4096
+    assert core_gz.len() + pack_gz.len() <= 8192
+}
+
+test "theme_id_validation_rejects_system_and_bad_kebab" {
+    let res_sys = try ThemeId.new("system")
+    assert res_sys.is_err()
+    let res_empty = try ThemeId.new("")
+    assert res_empty.is_err()
+    let res_upper = try ThemeId.new("Bad-Id")
+    assert res_upper.is_err()
+    let res_double = try ThemeId.new("bad--id")
+    assert res_double.is_err()
+    let res_trail = try ThemeId.new("bad-")
+    assert res_trail.is_err()
+    let res_ok = try ThemeId.new("obsidian-amethyst")
+    assert res_ok.is_ok()
+}
+
+test "color_math_contrast_and_cyan_ban" {
+    let white = Color.parse("#FFFFFF")?
+    let black = Color.parse("#000000")?
+    let ratio = white.contrast_ratio(black)
+    assert ratio > 20.9 && ratio <= 21.01
+    let cyan = Color.new(0, 255, 255)
+    let hsl = cyan.to_hsl()
+    assert hsl.hue_degrees >= 179.0 && hsl.hue_degrees <= 181.0
+    let oklch = cyan.to_oklch()
+    assert oklch.chroma >= 0.05 && oklch.hue_degrees >= 172.0 && oklch.hue_degrees <= 238.0
+}
+
+test "resolve_whole_theme_preference_precedence" {
+    let themes = builtin_themes()?
+    let p1 = resolve_whole_theme_preference(themes.view_of(), .None, .Some("obsidian-amethyst"), .Some("halloween"))
+    assert p1 == WholeThemePreference.Theme { id: "halloween" }
+    let p2 = resolve_whole_theme_preference(themes.view_of(), .Some("system"), .None, .Some("halloween"))
+    assert p2 == WholeThemePreference.System
+    let p3 = resolve_whole_theme_preference(themes.view_of(), .None, .Some("high-contrast-dark"), .Some("halloween"))
+    assert p3 == WholeThemePreference.Theme { id: "high-contrast-dark" }
+}
+
+test "theme_json_roundtrip" {
+    let themes = builtin_themes()?
+    assert themes.len() > 0
+    let serialized = themes[0].to_json_string()
+    let reparsed = Theme.from_json_str(serialized)?
+    assert reparsed == themes[0]
+}

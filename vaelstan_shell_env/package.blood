@@ -1,0 +1,5 @@
+Package {
+    name: "vaelstan.shell_env"
+    version: "0.0.1"
+    caps: []
+}

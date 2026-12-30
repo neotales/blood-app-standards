@@ -1,0 +1,162 @@
+namespace vaelstan.themes;
+
+/// An sRGB color with 8-bit channels, stored as validated `#RRGGBB` values.
+@derive(Copy, Eq, Hash, Ord)
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// A color expressed in HSL space.
+@derive(Copy, Eq)
+pub struct Hsl {
+    pub hue_degrees: f64,
+    pub saturation: f64,
+    pub lightness: f64,
+}
+
+/// A color expressed in OKLCH space.
+@derive(Copy, Eq)
+pub struct Oklch {
+    pub lightness: f64,
+    pub chroma: f64,
+    pub hue_degrees: f64,
+}
+
+pub fn Color.new(r: u8, g: u8, b: u8) -> Color {
+    Color { r: r, g: g, b: b }
+}
+
+priv fn parse_hex_digit(byte: u8, token: Option<str>) -> u8 fails { ThemeError } {
+    if byte >= '0' && byte <= '9' {
+        return byte - '0'
+    }
+    if byte >= 'a' && byte <= 'f' {
+        return byte - 'a' + 10
+    }
+    if byte >= 'A' && byte <= 'F' {
+        return byte - 'A' + 10
+    }
+    fail ThemeError.InvalidColor {
+        token: token.clone(),
+        reason: "color must be a #RRGGBB hex value",
+    }
+}
+
+pub fn Color.parse_for_token(token: Option<str>, value: str) -> Color fails { ThemeError } {
+    if value.len() != 7 || value.byte(0) != '#' {
+        fail ThemeError.InvalidColor {
+            token: token.clone(),
+            reason: "color must be a #RRGGBB hex value",
+        }
+    }
+    let r = parse_hex_digit(value.byte(1), token)? * 16 + parse_hex_digit(value.byte(2), token)?
+    let g = parse_hex_digit(value.byte(3), token)? * 16 + parse_hex_digit(value.byte(4), token)?
+    let b = parse_hex_digit(value.byte(5), token)? * 16 + parse_hex_digit(value.byte(6), token)?
+    Color { r: r, g: g, b: b }
+}
+
+pub fn Color.parse(value: str) -> Color fails { ThemeError } {
+    Color.parse_for_token(.None, value)?
+}
+
+priv fn linearize_channel(channel: u8) -> f64 {
+    let c = channel.to_f64() / 255.0
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        std.f64.pow((c + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// WCAG relative luminance, in `0.0..=1.0`.
+pub fn Color.relative_luminance(c: Color) -> f64 {
+    let r = linearize_channel(c.r)
+    let g = linearize_channel(c.g)
+    let b = linearize_channel(c.b)
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// WCAG contrast ratio against `other`, in `1.0..=21.0`. Symmetric.
+pub fn Color.contrast_ratio(a: Color, other: Color) -> f64 {
+    let la = a.relative_luminance()
+    let lb = other.relative_luminance()
+    let hi = if la >= lb { la } else { lb }
+    let lo = if la >= lb { lb } else { la }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Convert to HSL: hue in degrees `[0, 360)`, saturation and lightness in `[0, 1]`.
+pub fn Color.to_hsl(c: Color) -> Hsl {
+    let r = c.r.to_f64() / 255.0
+    let g = c.g.to_f64() / 255.0
+    let b = c.b.to_f64() / 255.0
+    let max_rg = if r >= g { r } else { g }
+    let max_v = if max_rg >= b { max_rg } else { b }
+    let min_rg = if r <= g { r } else { g }
+    let min_v = if min_rg <= b { min_rg } else { b }
+    let lightness = (max_v + min_v) / 2.0
+    let delta = max_v - min_v
+    if delta == 0.0 {
+        return Hsl { hue_degrees: 0.0, saturation: 0.0, lightness: lightness }
+    }
+    let saturation = if lightness > 0.5 {
+        delta / (2.0 - max_v - min_v)
+    } else {
+        delta / (max_v + min_v)
+    }
+    let raw_hue = if max_v == r {
+        let h = (g - b) / delta
+        h - 6.0 * std.f64.floor(h / 6.0)
+    } else if max_v == g {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    }
+    let hue = raw_hue * 60.0
+    let hue_norm = if hue < 0.0 { hue + 360.0 } else { hue }
+    Hsl { hue_degrees: hue_norm, saturation: saturation, lightness: lightness }
+}
+
+/// Convert to OKLCH: lightness in `[0, 1]`, chroma >= 0, hue in degrees `[0, 360)`.
+pub fn Color.to_oklch(c: Color) -> Oklch {
+    let r = linearize_channel(c.r)
+    let g = linearize_channel(c.g)
+    let b = linearize_channel(c.b)
+    let l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    let m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    let s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+    let l_root = std.f64.cbrt(l)
+    let m_root = std.f64.cbrt(m)
+    let s_root = std.f64.cbrt(s)
+    let lightness = 0.2104542553 * l_root + 0.7936177850 * m_root - 0.0040720468 * s_root
+    let a = 1.9779984951 * l_root - 2.4285922050 * m_root + 0.4505937099 * s_root
+    let b_comp = 0.0259040371 * l_root + 0.7827717662 * m_root - 0.8086757660 * s_root
+    let chroma = std.f64.hypot(a, b_comp)
+    let pi = 3.14159265358979323846
+    let hue = std.f64.atan2(b_comp, a) * (180.0 / pi)
+    let hue_norm = if hue < 0.0 { hue + 360.0 } else { hue }
+    Oklch { lightness: lightness, chroma: chroma, hue_degrees: hue_norm }
+}
+
+priv fn hex_nibble(n: u8) -> u8 {
+    if n < 10 {
+        '0' + n
+    } else {
+        'A' + (n - 10)
+    }
+}
+
+/// Formats as uppercase `#RRGGBB`.
+pub fn Color.to_hex(c: Color) -> str {
+    let out = std.bytes.Bytes.with_capacity(7)
+    out.push_byte('#')
+    out.push_byte(hex_nibble(c.r / 16))
+    out.push_byte(hex_nibble(c.r % 16))
+    out.push_byte(hex_nibble(c.g / 16))
+    out.push_byte(hex_nibble(c.g % 16))
+    out.push_byte(hex_nibble(c.b / 16))
+    out.push_byte(hex_nibble(c.b % 16))
+    out.to_str() catch { std.Malformed { .. } => "#000000" }
+}

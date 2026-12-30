@@ -1,0 +1,301 @@
+namespace vaelstan.ui;
+
+/// Primary navigation destinations in the reference desktop shell.
+@derive(Copy, Eq, Hash)
+pub enum Route {
+    Workspace,
+    Appearance,
+    Diagnostics,
+}
+
+pub fn Route.label(r: Route) -> str {
+    match r {
+        Route.Workspace => "Workspace",
+        Route.Appearance => "Appearance",
+        Route.Diagnostics => "Diagnostics",
+    }
+}
+
+pub fn Route.short_label(r: Route) -> str {
+    match r {
+        Route.Workspace => "W",
+        Route.Appearance => "A",
+        Route.Diagnostics => "D",
+    }
+}
+
+/// UI messages handled by the Blood desktop reference shell.
+@derive(Eq)
+pub enum Msg {
+    Navigate { route: Route },
+    ToggleRail,
+    OpenPalette,
+    ClosePalette,
+    CommitTheme { id: str },
+    StageTheme { id: str },
+    ApplyStagedTheme,
+    CancelStagedTheme,
+}
+
+/// State of the Vaelstan Blood `pkg/ui` desktop reference shell.
+pub struct AppState {
+    pub route: Route,
+    pub rail_collapsed: bool,
+    pub palette_open: bool,
+    pub active_theme_id: str,
+    pub staged_theme_id: str,
+    pub themes: Vec<vaelstan.themes.Theme>,
+    pub picker_entries: Vec<vaelstan.themes.PickerEntry>,
+    pub palette: UiPalette,
+}
+
+pub fn AppState.new() -> AppState fails { vaelstan.themes.ThemeError } {
+    let themes = vaelstan.themes.all_themes()?
+    let entries = vaelstan.themes.all_picker_entries()?
+    let default_id = vaelstan.themes.system_dark_id()
+    let pal = UiPalette.by_id(themes.view_of(), default_id) ?? UiPalette.from_theme(themes[0])
+    AppState {
+        route: Route.Workspace,
+        rail_collapsed: false,
+        palette_open: false,
+        active_theme_id: default_id.clone(),
+        staged_theme_id: default_id,
+        themes: move themes,
+        picker_entries: move entries,
+        palette: pal,
+    }
+}
+
+/// Apply a message to `AppState`.
+pub fn apply_msg(mut s: AppState, move msg: Msg) {
+    match move msg {
+        Msg.Navigate { route } => {
+            s.route = route
+            s.palette_open = false
+        },
+        Msg.ToggleRail => {
+            s.rail_collapsed = !s.rail_collapsed
+        },
+        Msg.OpenPalette => {
+            s.palette_open = true
+        },
+        Msg.ClosePalette => {
+            s.palette_open = false
+        },
+        Msg.CommitTheme { id } => {
+            if UiPalette.by_id(s.themes.view_of(), id) is .Some(pal) {
+                s.active_theme_id = id.clone()
+                s.staged_theme_id = id
+                s.palette = pal
+            }
+            s.palette_open = false
+        },
+        Msg.StageTheme { id } => {
+            s.staged_theme_id = id
+        },
+        Msg.ApplyStagedTheme => {
+            if UiPalette.by_id(s.themes.view_of(), s.staged_theme_id) is .Some(pal) {
+                s.active_theme_id = s.staged_theme_id.clone()
+                s.palette = pal
+            }
+        },
+        Msg.CancelStagedTheme => {
+            s.staged_theme_id = s.active_theme_id.clone()
+        },
+    }
+}
+
+pub fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    apply_msg(mut s, move msg)
+}
+
+priv fn draw_rail_item(
+    s: AppState,
+    route: Route,
+    key: str,
+    btn_active: ui.StyleId,
+    btn_idle: ui.StyleId,
+    mut v: ui.View<Msg>,
+) {
+    let is_cur = s.route == route
+    let label = if s.rail_collapsed {
+        route.short_label()
+    } else if is_cur {
+        let l = route.label()
+        "> $l"
+    } else {
+        route.label()
+    }
+    let st = if is_cur { btn_active } else { btn_idle }
+    v.button_styled(key, label, st, Msg.Navigate { route: route })
+}
+
+/// Draw the full desktop shell (left primary rail, header, main route, command palette overlay).
+pub fn draw(s: AppState, mut v: ui.View<Msg>) {
+    let p = s.palette
+    let st_canvas = v.style(ui.Style {
+        bg: .Some(p.bg_canvas),
+        color: .Some(p.text_primary),
+        corners: ui.CornerShape.Sharp,
+    })
+    let st_header = v.style(ui.Style {
+        bg: .Some(p.bg_surface),
+        border: .Some(p.border_default),
+        border_w: p.border_w,
+        color: .Some(p.text_primary),
+        pad: ui.Insets.xy(12.0, 8.0),
+        corners: ui.CornerShape.Sharp,
+    })
+    let st_rail = v.style(ui.Style {
+        bg: .Some(p.bg_surface),
+        border: .Some(p.border_default),
+        border_w: p.border_w,
+        pad: ui.Insets.all(8.0),
+        corners: ui.CornerShape.Sharp,
+    })
+    let st_card = v.style(ui.Style {
+        bg: .Some(p.bg_surface),
+        border: .Some(p.border_default),
+        border_w: p.border_w,
+        pad: ui.Insets.all(14.0),
+        corners: ui.CornerShape.Sharp,
+    })
+    let st_text = v.style(ui.Style { color: .Some(p.text_primary) })
+    let st_muted = v.style(ui.Style { color: .Some(p.text_muted) })
+    let st_accent = v.style(ui.Style {
+        bg: .Some(p.accent_solid),
+        hover_bg: .Some(p.accent_hover),
+        color: .Some(p.text_on_accent),
+        pad: ui.Insets.xy(12.0, 6.0),
+        corners: ui.CornerShape.Sharp,
+    })
+    let st_btn_idle = v.style(ui.Style {
+        bg: .Some(p.bg_elevated),
+        border: .Some(p.border_subtle),
+        border_w: p.border_w,
+        color: .Some(p.text_primary),
+        pad: ui.Insets.xy(10.0, 6.0),
+        corners: ui.CornerShape.Sharp,
+    })
+    let st_btn_active = v.style(ui.Style {
+        bg: .Some(p.accent_tint),
+        border: .Some(p.border_strong),
+        border_w: p.border_w,
+        color: .Some(p.accent_text),
+        pad: ui.Insets.xy(10.0, 6.0),
+        corners: ui.CornerShape.Sharp,
+    })
+    let st_scrim = v.style(ui.Style {
+        bg: .Some(p.bg_scrim),
+        overlay: true,
+        blocks_input: true,
+        pad: ui.Insets.all(32.0),
+        corners: ui.CornerShape.Sharp,
+    })
+    let st_dialog = v.style(ui.Style {
+        bg: .Some(p.bg_elevated),
+        border: .Some(p.border_strong),
+        border_w: p.border_w,
+        pad: ui.Insets.all(16.0),
+        corners: ui.CornerShape.Sharp,
+    })
+
+    // Global command palette shortcuts (Ctrl+Shift+P and Cmd+Shift+P)
+    v.key(ui.KeyIn.Char { ch: 'p' }, ui.Mods { ctrl: true, shift: true }, Msg.OpenPalette)
+    v.key(ui.KeyIn.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, Msg.OpenPalette)
+    if s.palette_open {
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ClosePalette)
+    }
+
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: st_canvas }) { mut v =>
+        v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // Header bar
+            v.row("header", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, justify: .SpaceBetween, style: st_header }) { mut v =>
+                let route_name = s.route.label()
+                let tid = s.active_theme_id
+                v.text("brand", "Vaelstan · $route_name [$tid]", st_text)
+                v.button_styled("palette-trigger", "Command Palette (Ctrl+Shift+P)", st_accent, Msg.OpenPalette)
+            }
+
+            // Body: collapsible left primary rail + active view
+            v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                let rail_w: f32 = if s.rail_collapsed { 64.0 } else { 200.0 }
+                v.col("rail", ui.Box { w: .Fixed { pt: rail_w }, h: .Fill, gap: 6.0, style: st_rail }) { mut v =>
+                    let toggle_lbl = if s.rail_collapsed { ">>" } else { "Collapse navigation" }
+                    v.button_styled("rail-toggle", toggle_lbl, st_btn_idle, Msg.ToggleRail)
+                    draw_rail_item(s, Route.Workspace, "nav-workspace", st_btn_active, st_btn_idle, mut v)
+                    draw_rail_item(s, Route.Appearance, "nav-appearance", st_btn_active, st_btn_idle, mut v)
+                    draw_rail_item(s, Route.Diagnostics, "nav-diagnostics", st_btn_active, st_btn_idle, mut v)
+                }
+
+                // Main content area
+                v.col("content", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+                    match s.route {
+                        Route.Workspace => {
+                            v.col("workspace-card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: st_card }) { mut v =>
+                                v.text("ws-title", "Vaelstan Blood Desktop Reference Shell", st_text)
+                                v.text("ws-desc", "Built with Blood pkg/ui over the 52 shared Astra themes (zero cyan, straight 0px corners).", st_muted)
+                                let tid = s.active_theme_id
+                                v.text("ws-theme", "Active theme: $tid", st_text)
+                            }
+                        },
+                        Route.Appearance => {
+                            v.col("appearance-card", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: st_card }) { mut v =>
+                                v.text("app-title", "Appearance (Staged Picker)", st_text)
+                                let active_id = s.active_theme_id
+                                let staged_id = s.staged_theme_id
+                                v.text("app-status", "Active: $active_id · Staged: $staged_id", st_muted)
+                                v.row("app-actions", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                                    v.button_styled("apply-theme", "Apply theme", st_accent, Msg.ApplyStagedTheme)
+                                    v.button_styled("cancel-theme", "Cancel", st_btn_idle, Msg.CancelStagedTheme)
+                                }
+                                let limit = if s.picker_entries.len() > 16 { 16 } else { s.picker_entries.len() }
+                                for i in 0..limit {
+                                    let entry = s.picker_entries[i]
+                                    let eid = entry.id.value
+                                    let elbl = entry.label
+                                    let st = if eid == s.staged_theme_id { st_btn_active } else { st_btn_idle }
+                                    v.button_styled("stage-$eid", "$elbl ($eid)", st, Msg.StageTheme { id: eid.clone() })
+                                }
+                            }
+                        },
+                        Route.Diagnostics => {
+                            v.col("diag-card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: st_card }) { mut v =>
+                                v.text("diag-title", "Theme & Surface Diagnostics", st_text)
+                                let count = s.themes.len()
+                                let tid = s.active_theme_id
+                                let mode_str = if p.is_dark { "dark" } else { "light" }
+                                let hc_str = if p.is_high_contrast { "high-contrast (2px)" } else { "standard (1px)" }
+                                v.text("diag-count", "Loaded Astra themes: $count (22 core + 30 pack)", st_text)
+                                v.text("diag-active", "Active theme: $tid ($mode_str, $hc_str)", st_muted)
+                            }
+                        },
+                    }
+                }
+            }
+        }
+
+        // Command palette overlay (immediate theme commit + real route navigation)
+        if s.palette_open {
+            v.col("palette-scrim", ui.Box { w: .Fill, h: .Fill, align: .Center, style: st_scrim }) { mut v =>
+                v.col("palette-dialog", ui.Box { w: .Fixed { pt: 460.0 }, h: .Hug, gap: 8.0, style: st_dialog }) { mut v =>
+                    v.row("palette-head", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("palette-title", "Command Palette", st_text)
+                        v.button_styled("palette-close", "Esc", st_btn_idle, Msg.ClosePalette)
+                    }
+                    v.text("palette-nav-hdr", "Destinations", st_muted)
+                    v.button_styled("cmd-ws", "Go to Workspace", st_btn_idle, Msg.Navigate { route: Route.Workspace })
+                    v.button_styled("cmd-app", "Go to Appearance", st_btn_idle, Msg.Navigate { route: Route.Appearance })
+                    v.button_styled("cmd-diag", "Go to Diagnostics", st_btn_idle, Msg.Navigate { route: Route.Diagnostics })
+                    v.text("palette-theme-hdr", "Switch Theme (immediate)", st_muted)
+                    let quick_ids = ["obsidian-amethyst", "alabaster-amethyst", "shades-of-jade", "high-contrast-dark", "vercel"]
+                    for qi in 0..quick_ids.len() {
+                        let qid = quick_ids[qi]
+                        let st = if qid == s.active_theme_id { st_btn_active } else { st_btn_idle }
+                        v.button_styled("cmd-theme-$qid", "Theme: $qid", st, Msg.CommitTheme { id: qid.clone() })
+                    }
+                }
+            }
+        }
+    }
+}

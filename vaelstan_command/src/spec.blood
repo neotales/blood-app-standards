@@ -1,0 +1,309 @@
+namespace vaelstan.command;
+
+/// Typed option kind.
+@derive(Copy, Eq, Hash)
+pub enum OptionKind {
+    Flag,
+    String,
+    Path,
+    U64,
+    I64,
+}
+
+/// Typed positional kind.
+@derive(Copy, Eq, Hash)
+pub enum PositionalKind {
+    String,
+    Path,
+}
+
+/// Specification for a single command-line option.
+@derive(Eq)
+pub struct OptionSpec {
+    pub name: str,
+    pub short: Option<u8>,
+    pub kind: OptionKind,
+    pub required: bool,
+    pub repeatable: bool,
+    pub value_name: str,
+    pub about: str,
+}
+
+/// Specification for a positional argument.
+@derive(Eq)
+pub struct PositionalSpec {
+    pub name: str,
+    pub kind: PositionalKind,
+    pub required: bool,
+    pub variadic: bool,
+}
+
+/// Static command tree node.
+@derive(Eq)
+pub struct Command {
+    pub name: str,
+    pub about: str,
+    pub subcommands: Vec<Command>,
+    pub options: Vec<OptionSpec>,
+    pub positionals: Vec<PositionalSpec>,
+}
+
+/// Programmer errors detected when validating a command specification.
+@derive(Eq)
+pub enum SpecError {
+    InvalidName { path: str, name: str, reason: str },
+    DuplicateName { path: str, name: str },
+    ReservedHelp { path: str, name: str },
+    ControlChar { path: str, field: str },
+    InvalidShort { path: str, name: str },
+    DuplicateShort { path: str, short: u8 },
+    BranchWithPositionals { path: str },
+    RequiredAfterOptional { path: str, name: str },
+    NonTerminalVariadic { path: str, name: str },
+    InvalidValueName { path: str, name: str },
+}
+
+pub fn SpecError.message(err: SpecError) -> str {
+    match err {
+        SpecError.InvalidName { path, name, reason } => "spec error at $path ($name): $reason",
+        SpecError.DuplicateName { path, name } => "spec error at $path: duplicate name \"$name\"",
+        SpecError.ReservedHelp { path, name } => "spec error at $path: \"$name\" collides with built-in help",
+        SpecError.ControlChar { path, field } => "spec error at $path: control character in $field",
+        SpecError.InvalidShort { path, name } => "spec error at $path ($name): invalid short flag",
+        SpecError.DuplicateShort { path, short } => "spec error at $path: duplicate short flag -$short",
+        SpecError.BranchWithPositionals { path } => "spec error at $path: branch command cannot declare positionals",
+        SpecError.RequiredAfterOptional { path, name } => "spec error at $path: required positional \"$name\" after optional positional",
+        SpecError.NonTerminalVariadic { path, name } => "spec error at $path: variadic positional \"$name\" must be last",
+        SpecError.InvalidValueName { path, name } => "spec error at $path ($name): value_name must be non-empty without spaces or control chars",
+    }
+}
+
+priv fn has_control_char(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 32 || b == 127 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_valid_kebab(s: str) -> bool {
+    if s.is_empty() || s.len() > 64 {
+        return false
+    }
+    let first = s.byte(0)
+    if first < 'a' || first > 'z' {
+        return false
+    }
+    let prev_hyphen = false
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+        if !ok {
+            return false
+        }
+        if b == '-' && prev_hyphen {
+            return false
+        }
+        prev_hyphen = b == '-'
+    }
+    s.byte(s.len() - 1) != '-'
+}
+
+priv fn is_valid_value_name(s: str) -> bool {
+    if s.is_empty() || s.len() > 32 {
+        return false
+    }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b <= 32 || b == 127 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn validate_node(cmd: Command, path: str) fails { SpecError } {
+    if !is_valid_kebab(cmd.name) {
+        fail SpecError.InvalidName {
+            path: path.clone(),
+            name: cmd.name.clone(),
+            reason: "command name must be lowercase kebab-case",
+        }
+    }
+    if has_control_char(cmd.about) {
+        fail SpecError.ControlChar { path: path.clone(), field: "about" }
+    }
+    if !cmd.subcommands.is_empty() && !cmd.positionals.is_empty() {
+        fail SpecError.BranchWithPositionals { path: path.clone() }
+    }
+
+    let seen_opts: Set<str> = Set.new()
+    let seen_shorts: Set<u8> = Set.new()
+    for i in 0..cmd.options.len() {
+        let opt = cmd.options[i]
+        if !is_valid_kebab(opt.name) {
+            fail SpecError.InvalidName {
+                path: path.clone(),
+                name: opt.name.clone(),
+                reason: "option name must be lowercase kebab-case",
+            }
+        }
+        if opt.name == "help" {
+            fail SpecError.ReservedHelp { path: path.clone(), name: opt.name.clone() }
+        }
+        if seen_opts.contains(opt.name) {
+            fail SpecError.DuplicateName { path: path.clone(), name: opt.name.clone() }
+        }
+        seen_opts.insert(opt.name.clone())
+        if opt.short is .Some(ch) {
+            if ch == 'h' {
+                fail SpecError.ReservedHelp { path: path.clone(), name: "-h" }
+            }
+            let is_alpha = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+            if !is_alpha {
+                fail SpecError.InvalidShort { path: path.clone(), name: opt.name.clone() }
+            }
+            if seen_shorts.contains(ch) {
+                fail SpecError.DuplicateShort { path: path.clone(), short: ch }
+            }
+            seen_shorts.insert(ch)
+        }
+        if opt.kind != OptionKind.Flag && !is_valid_value_name(opt.value_name) {
+            fail SpecError.InvalidValueName { path: path.clone(), name: opt.name.clone() }
+        }
+        if has_control_char(opt.about) {
+            fail SpecError.ControlChar { path: path.clone(), field: opt.name.clone() }
+        }
+    }
+
+    let seen_pos: Set<str> = Set.new()
+    let saw_optional = false
+    for i in 0..cmd.positionals.len() {
+        let pos = cmd.positionals[i]
+        if !is_valid_kebab(pos.name) {
+            fail SpecError.InvalidName {
+                path: path.clone(),
+                name: pos.name.clone(),
+                reason: "positional name must be lowercase kebab-case",
+            }
+        }
+        if seen_pos.contains(pos.name) {
+            fail SpecError.DuplicateName { path: path.clone(), name: pos.name.clone() }
+        }
+        seen_pos.insert(pos.name.clone())
+        if pos.required && saw_optional {
+            fail SpecError.RequiredAfterOptional { path: path.clone(), name: pos.name.clone() }
+        }
+        if !pos.required {
+            saw_optional = true
+        }
+        if pos.variadic && i + 1 < cmd.positionals.len() {
+            fail SpecError.NonTerminalVariadic { path: path.clone(), name: pos.name.clone() }
+        }
+    }
+
+    let seen_subs: Set<str> = Set.new()
+    for i in 0..cmd.subcommands.len() {
+        let sub = cmd.subcommands[i]
+        if sub.name == "help" {
+            fail SpecError.ReservedHelp { path: path.clone(), name: "help" }
+        }
+        if seen_subs.contains(sub.name) {
+            fail SpecError.DuplicateName { path: path.clone(), name: sub.name.clone() }
+        }
+        seen_subs.insert(sub.name.clone())
+        let sub_name = sub.name
+        let child_path = "$path $sub_name"
+        validate_node(sub, child_path)?
+    }
+}
+
+/// Validate the entire command tree.
+pub fn Command.validate(cmd: Command) fails { SpecError } {
+    validate_node(cmd, cmd.name)?
+}
+
+/// Render the concise usage line for a command node at `path`.
+pub fn render_usage_line(path: [str], cmd: Command) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("Usage: ")
+    for i in 0..path.len() {
+        if i > 0 {
+            out.push_byte(' ')
+        }
+        out.push_str(path[i])
+    }
+    if !cmd.options.is_empty() {
+        out.push_str(" [OPTIONS]")
+    }
+    if !cmd.subcommands.is_empty() {
+        out.push_str(" <COMMAND>")
+    }
+    for i in 0..cmd.positionals.len() {
+        let pos = cmd.positionals[i]
+        out.push_byte(' ')
+        if pos.required {
+            out.push_byte('<')
+            out.push_str(pos.name)
+            out.push_byte('>')
+        } else {
+            out.push_byte('[')
+            out.push_str(pos.name)
+            out.push_byte(']')
+        }
+        if pos.variadic {
+            out.push_str("...")
+        }
+    }
+    out.to_str()
+}
+
+/// Render full help text for a command node at `path`.
+pub fn render_help(path: [str], cmd: Command) -> str {
+    let out = std.text.Builder.new()
+    if !cmd.about.is_empty() {
+        out.push_str(cmd.about)
+        out.push_str("\n\n")
+    }
+    out.push_str(render_usage_line(path, cmd))
+    out.push_byte('\n')
+    if !cmd.subcommands.is_empty() {
+        out.push_str("\nCommands:\n")
+        for i in 0..cmd.subcommands.len() {
+            let sub = cmd.subcommands[i]
+            out.push_str("  ")
+            out.push_str(sub.name)
+            if !sub.about.is_empty() {
+                out.push_str("  ")
+                out.push_str(sub.about)
+            }
+            out.push_byte('\n')
+        }
+    }
+    out.push_str("\nOptions:\n")
+    for i in 0..cmd.options.len() {
+        let opt = cmd.options[i]
+        out.push_str("  ")
+        if opt.short is .Some(ch) {
+            out.push_byte('-')
+            out.push_byte(ch)
+            out.push_str(", ")
+        }
+        out.push_str("--")
+        out.push_str(opt.name)
+        if opt.kind != OptionKind.Flag {
+            out.push_str(" <")
+            out.push_str(opt.value_name)
+            out.push_str(">")
+        }
+        if !opt.about.is_empty() {
+            out.push_str("  ")
+            out.push_str(opt.about)
+        }
+        out.push_byte('\n')
+    }
+    out.push_str("  -h, --help  Print help\n")
+    out.to_str()
+}

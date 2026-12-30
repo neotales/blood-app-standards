@@ -1,0 +1,61 @@
+namespace vaelstan.cli;
+
+test "cli_spec_is_valid" {
+    let spec = cli_spec()
+    spec.validate() catch { _ => {
+        assert false
+        return
+    } }
+}
+
+test "cli_themes_list_and_check" {
+    provide { std.sys.MemFs } {
+        let list_args: Vec<str> = ["themes", "list"]
+        let r1 = dispatch(list_args.view_of())
+        assert r1.code == 0
+        assert r1.stderr.is_empty()
+        assert r1.stdout.contains("obsidian-amethyst\tdark")
+        assert r1.stdout.lines().len() == 22
+
+        let all_args: Vec<str> = ["themes", "list", "--all"]
+        let r2 = dispatch(all_args.view_of())
+        assert r2.code == 0
+        assert r2.stdout.lines().len() == 52
+
+        let chk_args: Vec<str> = ["themes", "check", "--all"]
+        let r3 = dispatch(chk_args.view_of())
+        assert r3.code == 0
+        assert r3.stdout.contains("52 themes valid")
+    }
+}
+
+test "cli_completions_and_shell_env" {
+    provide { std.sys.MemFs } {
+        let comp_args: Vec<str> = ["completions", "bash"]
+        let r1 = dispatch(comp_args.view_of())
+        assert r1.code == 0
+        assert r1.stdout.contains("vaelstan")
+
+        let env_args: Vec<str> = [
+            "shell-env", "check",
+            "--shell", "bash",
+            "--root", "/work/app",
+            "--set", "APP_LOG_LEVEL=debug",
+        ]
+        let r2 = dispatch(env_args.view_of())
+        assert r2.code == 0
+        assert r2.stdout.contains("ok shell=bash schema_version=1 roots=1")
+        assert r2.stdout.contains("set APP_LOG_LEVEL")
+        assert !r2.stdout.contains("debug")
+    }
+}
+
+test "cli_css_pack_and_all_conflict_exits_2" {
+    provide { std.sys.MemFs } {
+        let bad_args: Vec<str> = ["themes", "css", "--pack", "--all"]
+        let r = dispatch(bad_args.view_of())
+        assert r.code == 2
+        assert r.stdout.is_empty()
+        assert r.stderr.contains("error:")
+    }
+}

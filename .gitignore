@@ -1,0 +1,23 @@
+# Blood store and build artifacts
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+vaelstan
+vaelstan-ui
+
+# Never commit plaintext tokens or local secrets.
+*.token
+.env
+.env.*
+!.env.example
+
+# Editor / OS / cache files.
+.DS_Store
+*.swp
+__pycache__/
+*.pyc

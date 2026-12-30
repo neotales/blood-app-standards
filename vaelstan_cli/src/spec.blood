@@ -1,0 +1,150 @@
+namespace vaelstan.cli;
+
+priv fn opt_flag(name: str, about: str) -> vaelstan.command.OptionSpec {
+    vaelstan.command.OptionSpec {
+        name: name.clone(),
+        short: .None,
+        kind: vaelstan.command.OptionKind.Flag,
+        required: false,
+        repeatable: false,
+        value_name: "",
+        about: about.clone(),
+    }
+}
+
+priv fn opt_str(name: str, required: bool, repeatable: bool, value_name: str, about: str) -> vaelstan.command.OptionSpec {
+    vaelstan.command.OptionSpec {
+        name: name.clone(),
+        short: .None,
+        kind: vaelstan.command.OptionKind.String,
+        required: required,
+        repeatable: repeatable,
+        value_name: value_name.clone(),
+        about: about.clone(),
+    }
+}
+
+priv fn opt_path(name: str, required: bool, repeatable: bool, value_name: str, about: str) -> vaelstan.command.OptionSpec {
+    vaelstan.command.OptionSpec {
+        name: name.clone(),
+        short: .None,
+        kind: vaelstan.command.OptionKind.Path,
+        required: required,
+        repeatable: repeatable,
+        value_name: value_name.clone(),
+        about: about.clone(),
+    }
+}
+
+priv fn shell_env_op_options(require_shell: bool) -> Vec<vaelstan.command.OptionSpec> {
+    [
+        opt_str("shell", require_shell, false, "SHELL", "Target shell (bash, zsh, fish, powershell, nushell)"),
+        opt_path("root", true, true, "ABS_DIR", "Explicit absolute root directory"),
+        opt_str("set", false, true, "NAME=VALUE", "Set an environment variable under the preceding --root"),
+        opt_str("unset", false, true, "NAME", "Unset an environment variable under the preceding --root"),
+        opt_path("prepend", false, true, "ABS_DIR", "Prepend an absolute directory to PATH under the preceding --root"),
+        opt_path("append", false, true, "ABS_DIR", "Append an absolute directory to PATH under the preceding --root"),
+        opt_path("remove", false, true, "ABS_DIR", "Remove an absolute directory from PATH under the preceding --root"),
+    ]
+}
+
+/// Static command specification for the `vaelstan` CLI.
+pub fn cli_spec() -> vaelstan.command.Command {
+    vaelstan.command.Command {
+        name: "vaelstan",
+        about: "Neotales Blood app standards CLI (shared themes, completions, shell-env)",
+        subcommands: [
+            vaelstan.command.Command {
+                name: "themes",
+                about: "Inspect, validate, and generate shared Astra themes",
+                subcommands: [
+                    vaelstan.command.Command {
+                        name: "list",
+                        about: "List built-in themes sorted by ID",
+                        subcommands: [],
+                        options: [opt_flag("all", "Include the 30-theme extension pack (52 total)")],
+                        positionals: [],
+                    },
+                    vaelstan.command.Command {
+                        name: "check",
+                        about: "Validate built-in themes and generated parity, or validate a single JSON file",
+                        subcommands: [],
+                        options: [opt_flag("all", "Also validate the 30-theme pack and extended snapshots")],
+                        positionals: [
+                            vaelstan.command.PositionalSpec {
+                                name: "file",
+                                kind: vaelstan.command.PositionalKind.Path,
+                                required: false,
+                                variadic: false,
+                            },
+                        ],
+                    },
+                    vaelstan.command.Command {
+                        name: "css",
+                        about: "Print deterministic generated CSS custom-property sheet",
+                        subcommands: [],
+                        options: [
+                            opt_flag("pack", "Print only the extension-pack CSS sheet"),
+                            opt_flag("all", "Print the core sheet followed by the pack sheet"),
+                        ],
+                        positionals: [],
+                    },
+                    vaelstan.command.Command {
+                        name: "picker",
+                        about: "Print deterministic generated picker metadata JSON (v2)",
+                        subcommands: [],
+                        options: [opt_flag("all", "Print extended 52-theme picker metadata")],
+                        positionals: [],
+                    },
+                    vaelstan.command.Command {
+                        name: "prepaint",
+                        about: "Print deterministic before-paint startup script",
+                        subcommands: [],
+                        options: [opt_flag("all", "Print extended 52-theme prepaint script")],
+                        positionals: [],
+                    },
+                ],
+                options: [],
+                positionals: [],
+            },
+            vaelstan.command.Command {
+                name: "completions",
+                about: "Print static names-only completion script for a shell",
+                subcommands: [],
+                options: [],
+                positionals: [
+                    vaelstan.command.PositionalSpec {
+                        name: "shell",
+                        kind: vaelstan.command.PositionalKind.String,
+                        required: true,
+                        variadic: false,
+                    },
+                ],
+            },
+            vaelstan.command.Command {
+                name: "shell-env",
+                about: "Validate and emit opt-in per-directory shell integration scripts",
+                subcommands: [
+                    vaelstan.command.Command {
+                        name: "emit",
+                        about: "Print an opt-in shell integration script to stdout",
+                        subcommands: [],
+                        options: shell_env_op_options(true),
+                        positionals: [],
+                    },
+                    vaelstan.command.Command {
+                        name: "check",
+                        about: "Validate a plan and print value-free summary (names and counts only)",
+                        subcommands: [],
+                        options: shell_env_op_options(false),
+                        positionals: [],
+                    },
+                ],
+                options: [],
+                positionals: [],
+            },
+        ],
+        options: [],
+        positionals: [],
+    }
+}

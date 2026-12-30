@@ -1,0 +1,11 @@
+namespace vaelstan.ui;
+
+pub fn main() -> u8 {
+    let state = AppState.new() catch { e => {
+        dbg(e.message())
+        return 1
+    } }
+    provide { ui.WindowHost } {
+        ui.app.run("Vaelstan", 1080.0, 720.0, move state, draw, on)
+    }
+}

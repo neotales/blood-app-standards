@@ -1,0 +1,139 @@
+namespace vaelstan.cli;
+
+priv fn run_themes_list(parsed: vaelstan.command.Parsed) -> CliResult {
+    let themes = if parsed.flag("all") {
+        vaelstan.themes.all_themes() catch { e => return err_out(1, e.message()) }
+    } else {
+        vaelstan.themes.builtin_themes() catch { e => return err_out(1, e.message()) }
+    }
+    let out = std.text.Builder.with_capacity(themes.len() * 32)
+    for i in 0..themes.len() {
+        out.push_str(themes[i].id.value)
+        out.push_byte('\t')
+        out.push_str(themes[i].mode.as_str())
+        out.push_byte('\n')
+    }
+    ok_out(out.to_str())
+}
+
+priv fn run_themes_check(parsed: vaelstan.command.Parsed) -> CliResult needs { std.sys.Fs } {
+    if parsed.positionals.len() == 1 {
+        let path = parsed.positionals[0]
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } => return err_out(2, "could not read theme file \"$path\""),
+            std.Malformed { .. } => return err_out(2, "theme file \"$path\" is not valid UTF-8"),
+        }
+        let theme = vaelstan.themes.Theme.from_json_str(text) catch { e => return err_out(1, e.message()) }
+        let tid = theme.id.value
+        let tmode = theme.mode.as_str()
+        return ok_out("ok: $tid ($tmode) valid\n")
+    }
+    if parsed.flag("all") {
+        vaelstan.themes.check_all_generated_parity() catch { e => return err_out(1, e.message()) }
+        return ok_out("ok: 52 themes valid (22 core + 30 pack), generated parity ok\n")
+    }
+    vaelstan.themes.check_builtin_generated_parity() catch { e => return err_out(1, e.message()) }
+    ok_out("ok: 22 builtin themes valid, generated parity ok\n")
+}
+
+priv fn run_themes_css(parsed: vaelstan.command.Parsed) -> CliResult {
+    let want_pack = parsed.flag("pack")
+    let want_all = parsed.flag("all")
+    if want_pack && want_all {
+        return err_out(2, "--pack and --all cannot be used together")
+    }
+    if want_pack {
+        let pack = vaelstan.themes.pack_themes() catch { e => return err_out(1, e.message()) }
+        let css = vaelstan.themes.generate_pack_css(pack.view_of()) catch { e => return err_out(1, e.message()) }
+        return ok_out(css)
+    }
+    let core = vaelstan.themes.builtin_themes() catch { e => return err_out(1, e.message()) }
+    let core_css = vaelstan.themes.generate_css(core.view_of()) catch { e => return err_out(1, e.message()) }
+    if want_all {
+        let pack = vaelstan.themes.pack_themes() catch { e => return err_out(1, e.message()) }
+        let pack_css = vaelstan.themes.generate_pack_css(pack.view_of()) catch { e => return err_out(1, e.message()) }
+        let out = std.text.Builder.with_capacity(core_css.len() + pack_css.len())
+        out.push_str(core_css)
+        out.push_str(pack_css)
+        return ok_out(out.to_str())
+    }
+    ok_out(core_css)
+}
+
+priv fn run_themes_picker(parsed: vaelstan.command.Parsed) -> CliResult {
+    if parsed.flag("all") {
+        let all = vaelstan.themes.all_themes() catch { e => return err_out(1, e.message()) }
+        let json = vaelstan.themes.generate_all_picker_json(all.view_of()) catch { e => return err_out(1, e.message()) }
+        return ok_out(json)
+    }
+    let core = vaelstan.themes.builtin_themes() catch { e => return err_out(1, e.message()) }
+    let json = vaelstan.themes.generate_picker_json(core.view_of()) catch { e => return err_out(1, e.message()) }
+    ok_out(json)
+}
+
+priv fn run_themes_prepaint(parsed: vaelstan.command.Parsed) -> CliResult {
+    if parsed.flag("all") {
+        let all = vaelstan.themes.all_themes() catch { e => return err_out(1, e.message()) }
+        let js = vaelstan.themes.generate_all_prepaint_js(all.view_of()) catch { e => return err_out(1, e.message()) }
+        return ok_out(js)
+    }
+    let core = vaelstan.themes.builtin_themes() catch { e => return err_out(1, e.message()) }
+    let js = vaelstan.themes.generate_prepaint_js(core.view_of()) catch { e => return err_out(1, e.message()) }
+    ok_out(js)
+}
+
+priv fn run_completions(spec: vaelstan.command.Command, parsed: vaelstan.command.Parsed) -> CliResult {
+    let sh_name = parsed.positionals[0]
+    let .Some(sh) = vaelstan.command.Shell.parse(sh_name) else {
+        let clean = vaelstan.command.sanitize_token(sh_name)
+        return err_out(2, "unknown shell \"$clean\" (expected bash, zsh, fish, powershell, or nushell)")
+    }
+    let script = vaelstan.command.generate_completion(spec, sh) catch { e => return err_out(2, e.message()) }
+    ok_out(script)
+}
+
+/// Dispatch CLI arguments (without argv[0]) and return stdout/stderr/exit code.
+pub fn dispatch(args: [str]) -> CliResult needs { std.sys.Fs } {
+    let spec = cli_spec()
+    let outcome = vaelstan.command.parse(spec, args) catch { e => {
+        return CliResult { stdout: "", stderr: e.render_diagnostic(), code: 2 }
+    } }
+    match outcome {
+        vaelstan.command.Outcome.Help { text } => ok_out(text),
+        vaelstan.command.Outcome.Parsed { parsed } => {
+            if parsed.path.len() >= 2 && parsed.path[1] == "completions" {
+                return run_completions(spec, parsed)
+            }
+            if parsed.path.len() >= 3 && parsed.path[1] == "themes" {
+                let sub = parsed.path[2]
+                if sub == "list" { return run_themes_list(parsed) }
+                if sub == "check" { return run_themes_check(parsed) }
+                if sub == "css" { return run_themes_css(parsed) }
+                if sub == "picker" { return run_themes_picker(parsed) }
+                if sub == "prepaint" { return run_themes_prepaint(parsed) }
+            }
+            if parsed.path.len() >= 3 && parsed.path[1] == "shell-env" {
+                let sub = parsed.path[2]
+                if sub == "emit" { return run_shell_env(parsed, true) }
+                if sub == "check" { return run_shell_env(parsed, false) }
+            }
+            err_out(2, "unhandled command path")
+        },
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let res = dispatch(args.view_of())
+        if !res.stdout.is_empty() {
+            std.sys.Stdio.write_out(std.bytes.of_str(res.stdout).view_of()) catch {
+                std.sys.IoError { .. } => return 2,
+            }
+        }
+        if !res.stderr.is_empty() {
+            std.sys.Stdio.eprintln(res.stderr.trim())
+        }
+        res.code
+    }
+}

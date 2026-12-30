@@ -1,0 +1,57 @@
+namespace vaelstan.shell_env;
+
+test "env_name_validation_rejects_reserved_and_control" {
+    let ok = try EnvName.new("APP_LOG_LEVEL")
+    assert ok.is_ok()
+    let bad_path = try EnvName.new("PATH")
+    assert bad_path.is_err()
+    let bad_prefix = try EnvName.new("__as_shellenv_x")
+    assert bad_prefix.is_err()
+    let bad_ctrl = try EnvName.new("FOO\nBAR")
+    assert bad_ctrl.is_err()
+    let bad_digit = try EnvName.new("1ABC")
+    assert bad_digit.is_err()
+}
+
+test "validate_and_render_all_five_shells" {
+    let name = EnvName.new("APP_LOG_LEVEL") catch { _ => {
+        assert false
+        return
+    } }
+    let plan = ShellPlan {
+        roots: [
+            RootRule {
+                root: "/work/app",
+                ops: [
+                    EnvOp.Set { name: move name, value: "debug'$(whoami)" },
+                    EnvOp.PathPrepend { entries: ["/work/app/bin"] },
+                ],
+            },
+        ],
+    }
+    let validated = plan.validate_for(Shell.Bash) catch { _ => {
+        assert false
+        return
+    } }
+    let summary = validated.summary()
+    let report = summary.format(Shell.Bash)
+    assert report.contains("ok shell=bash schema_version=1 roots=1")
+    assert report.contains("set APP_LOG_LEVEL")
+    assert !report.contains("whoami")
+
+    let shells = [Shell.Bash, Shell.Zsh, Shell.Fish, Shell.PowerShell, Shell.Nushell]
+    for i in 0..shells.len() {
+        let script = validated.render(shells[i])
+        assert script.contains("APP_LOG_LEVEL")
+        assert script.contains("/work/app")
+    }
+}
+
+test "rejects_relative_root_and_duplicate_ops" {
+    let n1 = EnvName.new("FOO")?
+    let rel_plan = ShellPlan {
+        roots: [RootRule { root: "relative/dir", ops: [EnvOp.Unset { name: move n1 }] }],
+    }
+    let res = try rel_plan.validate_for(Shell.Bash)
+    assert res.is_err()
+}

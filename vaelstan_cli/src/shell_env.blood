@@ -1,0 +1,132 @@
+namespace vaelstan.cli;
+
+/// Outcome of a CLI command: stdout text, stderr text, and process exit code.
+@derive(Eq)
+pub struct CliResult {
+    pub stdout: str,
+    pub stderr: str,
+    pub code: u8,
+}
+
+priv fn ok_out(stdout: str) -> CliResult {
+    CliResult { stdout: stdout.clone(), stderr: "", code: 0 }
+}
+
+priv fn err_out(code: u8, msg: str) -> CliResult {
+    CliResult { stdout: "", stderr: "error: $msg\n", code: code }
+}
+
+priv fn split_first_eq(s: str) -> Option<(str, str)> {
+    for i in 0..s.len() {
+        if s.byte(i) == '=' {
+            return .Some((s[0..i].clone(), s[i + 1..s.len()].clone()))
+        }
+    }
+    .None
+}
+
+priv fn build_shell_plan(parsed: vaelstan.command.Parsed) -> Result<vaelstan.shell_env.ShellPlan, CliResult> {
+    let roots: Vec<vaelstan.shell_env.RootRule> = []
+    let cur_root: Option<str> = .None
+    let cur_ops: Vec<vaelstan.shell_env.EnvOp> = []
+    let cur_prepend: Vec<str> = []
+    let cur_append: Vec<str> = []
+    let cur_remove: Vec<str> = []
+
+    for i in 0..parsed.options.len() {
+        let opt = parsed.options[i]
+        if opt.name == "shell" {
+            continue
+        }
+        if opt.name == "root" {
+            if cur_root is .Some(prev_root) {
+                if !cur_prepend.is_empty() {
+                    cur_ops.push(vaelstan.shell_env.EnvOp.PathPrepend { entries: std.mem.take(mut cur_prepend) })
+                }
+                if !cur_append.is_empty() {
+                    cur_ops.push(vaelstan.shell_env.EnvOp.PathAppend { entries: std.mem.take(mut cur_append) })
+                }
+                if !cur_remove.is_empty() {
+                    cur_ops.push(vaelstan.shell_env.EnvOp.PathRemove { entries: std.mem.take(mut cur_remove) })
+                }
+                roots.push(vaelstan.shell_env.RootRule {
+                    root: prev_root.clone(),
+                    ops: std.mem.take(mut cur_ops),
+                })
+            }
+            if opt.value is vaelstan.command.OptionValue.Path { value } {
+                cur_root = .Some(value.clone())
+            }
+            continue
+        }
+        if cur_root.is_none() {
+            let oname = opt.name
+            return .Err(err_out(2, "--$oname must appear after a --root"))
+        }
+        if opt.name == "set" {
+            if opt.value is vaelstan.command.OptionValue.String { value } {
+                let .Some((k, v)) = split_first_eq(value) else {
+                    return .Err(err_out(2, "--set expects NAME=VALUE"))
+                }
+                cur_ops.push(vaelstan.shell_env.EnvOp.Set {
+                    name: vaelstan.shell_env.EnvName { value: move k },
+                    value: move v,
+                })
+            }
+        } else if opt.name == "unset" {
+            if opt.value is vaelstan.command.OptionValue.String { value } {
+                cur_ops.push(vaelstan.shell_env.EnvOp.Unset {
+                    name: vaelstan.shell_env.EnvName { value: value.clone() },
+                })
+            }
+        } else if opt.name == "prepend" {
+            if opt.value is vaelstan.command.OptionValue.Path { value } {
+                cur_prepend.push(value.clone())
+            }
+        } else if opt.name == "append" {
+            if opt.value is vaelstan.command.OptionValue.Path { value } {
+                cur_append.push(value.clone())
+            }
+        } else if opt.name == "remove" {
+            if opt.value is vaelstan.command.OptionValue.Path { value } {
+                cur_remove.push(value.clone())
+            }
+        }
+    }
+
+    if cur_root is .Some(last_root) {
+        if !cur_prepend.is_empty() {
+            cur_ops.push(vaelstan.shell_env.EnvOp.PathPrepend { entries: move cur_prepend })
+        }
+        if !cur_append.is_empty() {
+            cur_ops.push(vaelstan.shell_env.EnvOp.PathAppend { entries: move cur_append })
+        }
+        if !cur_remove.is_empty() {
+            cur_ops.push(vaelstan.shell_env.EnvOp.PathRemove { entries: move cur_remove })
+        }
+        roots.push(vaelstan.shell_env.RootRule {
+            root: last_root.clone(),
+            ops: move cur_ops,
+        })
+    }
+
+    .Ok(vaelstan.shell_env.ShellPlan { roots: move roots })
+}
+
+pub fn run_shell_env(parsed: vaelstan.command.Parsed, is_emit: bool) -> CliResult {
+    let shell_str = parsed.string("shell") ?? "bash"
+    let .Some(shell) = vaelstan.shell_env.Shell.parse(shell_str) else {
+        let clean = vaelstan.command.sanitize_token(shell_str)
+        return err_out(2, "unknown shell \"$clean\" (expected bash, zsh, fish, powershell, or nushell)")
+    }
+    let plan = match build_shell_plan(parsed) {
+        .Ok(p) => p,
+        .Err(res) => return res,
+    }
+    let validated = plan.validate_for(shell) catch { e => return err_out(1, e.message()) }
+    if is_emit {
+        ok_out(validated.render(shell))
+    } else {
+        ok_out(validated.summary().format(shell))
+    }
+}

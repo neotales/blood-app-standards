@@ -1,0 +1,352 @@
+namespace vaelstan.themes;
+
+/// Picker group for a built-in theme, in display order.
+@derive(Copy, Eq, Hash)
+pub enum ThemeGroup {
+    VaelJs,
+    Bright,
+    Muted,
+    Classic,
+    Contrast,
+    Expressive,
+}
+
+pub fn ThemeGroup.as_str(g: ThemeGroup) -> str {
+    match g {
+        ThemeGroup.VaelJs => "vaeljs",
+        ThemeGroup.Bright => "bright",
+        ThemeGroup.Muted => "muted",
+        ThemeGroup.Classic => "classic",
+        ThemeGroup.Contrast => "contrast",
+        ThemeGroup.Expressive => "expressive",
+    }
+}
+
+pub fn ThemeGroup.label(g: ThemeGroup) -> str {
+    match g {
+        ThemeGroup.VaelJs => "VaelJS",
+        ThemeGroup.Bright => "Bright",
+        ThemeGroup.Muted => "Muted",
+        ThemeGroup.Classic => "Classic",
+        ThemeGroup.Contrast => "Contrast",
+        ThemeGroup.Expressive => "Expressive",
+    }
+}
+
+pub fn ThemeGroup.order(g: ThemeGroup) -> u16 {
+    match g {
+        ThemeGroup.VaelJs => 0,
+        ThemeGroup.Bright => 1,
+        ThemeGroup.Muted => 2,
+        ThemeGroup.Classic => 3,
+        ThemeGroup.Contrast => 4,
+        ThemeGroup.Expressive => 5,
+    }
+}
+
+pub fn theme_groups() -> Vec<ThemeGroup> {
+    [
+        ThemeGroup.VaelJs,
+        ThemeGroup.Bright,
+        ThemeGroup.Muted,
+        ThemeGroup.Classic,
+        ThemeGroup.Contrast,
+        ThemeGroup.Expressive,
+    ]
+}
+
+/// One named swatch in generated picker metadata.
+@derive(Eq)
+pub struct PickerSwatch {
+    pub name: str,
+    pub value: Color,
+}
+
+/// One real theme in generated picker metadata (never `system`).
+@derive(Eq)
+pub struct PickerEntry {
+    pub id: ThemeId,
+    pub label: str,
+    pub mode: ThemeMode,
+    pub group: ThemeGroup,
+    pub order: u16,
+    pub swatches: Vec<PickerSwatch>,
+}
+
+/// Static picker metadata for one built-in theme.
+pub struct RegistryEntry {
+    pub id: str,
+    pub label: str,
+    pub group: ThemeGroup,
+    pub order: u16,
+}
+
+pub fn legacy_skin_migration() -> Vec<(str, str)> {
+    [
+        ("winter-yuletide", "winter-yuletide"),
+        ("halloween", "halloween"),
+        ("st-patricks", "st-patricks"),
+        ("spring-easter", "spring-easter"),
+        ("storybook", "storybook"),
+        ("pixel-chronicle", "pixel-chronicle"),
+    ]
+}
+
+pub fn builtin_registry() -> Vec<RegistryEntry> {
+    [
+        RegistryEntry { id: "shades-of-jade", label: "Shades of Jade", group: ThemeGroup.VaelJs, order: 0 },
+        RegistryEntry { id: "osaka-jade", label: "Osaka Jade", group: ThemeGroup.VaelJs, order: 1 },
+        RegistryEntry { id: "jade-citadel", label: "Jade Citadel", group: ThemeGroup.VaelJs, order: 2 },
+        RegistryEntry { id: "jade-scroll", label: "Jade Scroll", group: ThemeGroup.VaelJs, order: 3 },
+        RegistryEntry { id: "midnight-cobalt", label: "Midnight Cobalt", group: ThemeGroup.Bright, order: 0 },
+        RegistryEntry { id: "alabaster-cobalt", label: "Alabaster Cobalt", group: ThemeGroup.Bright, order: 1 },
+        RegistryEntry { id: "obsidian-silver", label: "Obsidian Silver", group: ThemeGroup.Muted, order: 0 },
+        RegistryEntry { id: "alabaster-silver", label: "Alabaster Silver", group: ThemeGroup.Muted, order: 1 },
+        RegistryEntry { id: "obsidian-slate", label: "Obsidian Slate", group: ThemeGroup.Muted, order: 2 },
+        RegistryEntry { id: "alabaster-creme", label: "Alabaster Crème", group: ThemeGroup.Muted, order: 3 },
+        RegistryEntry { id: "obsidian-amethyst", label: "Obsidian Amethyst", group: ThemeGroup.Classic, order: 0 },
+        RegistryEntry { id: "alabaster-amethyst", label: "Alabaster Amethyst", group: ThemeGroup.Classic, order: 1 },
+        RegistryEntry { id: "vercel", label: "Vercel", group: ThemeGroup.Classic, order: 2 },
+        RegistryEntry { id: "high-contrast-dark", label: "High Contrast Dark", group: ThemeGroup.Contrast, order: 0 },
+        RegistryEntry { id: "high-contrast-light", label: "High Contrast Light", group: ThemeGroup.Contrast, order: 1 },
+        RegistryEntry { id: "winter-yuletide", label: "Christmas", group: ThemeGroup.Expressive, order: 0 },
+        RegistryEntry { id: "halloween", label: "Halloween", group: ThemeGroup.Expressive, order: 1 },
+        RegistryEntry { id: "st-patricks", label: "St Patrick's", group: ThemeGroup.Expressive, order: 2 },
+        RegistryEntry { id: "spring-easter", label: "Easter", group: ThemeGroup.Expressive, order: 3 },
+        RegistryEntry { id: "storybook", label: "Storybook", group: ThemeGroup.Expressive, order: 4 },
+        RegistryEntry { id: "fantasy-christmas", label: "Fantasy Christmas", group: ThemeGroup.Expressive, order: 6 },
+        RegistryEntry { id: "pixel-chronicle", label: "Pixel Chronicle", group: ThemeGroup.Expressive, order: 5 },
+    ]
+}
+
+pub fn pack_registry() -> Vec<RegistryEntry> {
+    [
+        RegistryEntry { id: "basic-black", label: "Basic Black", group: ThemeGroup.Bright, order: 3 },
+        RegistryEntry { id: "basic-white", label: "Basic White", group: ThemeGroup.Bright, order: 2 },
+        RegistryEntry { id: "catppuccin-frappe", label: "Catppuccin Frappé", group: ThemeGroup.Muted, order: 6 },
+        RegistryEntry { id: "catppuccin-latte", label: "Catppuccin Latte", group: ThemeGroup.Muted, order: 5 },
+        RegistryEntry { id: "catppuccin-macchiato", label: "Catppuccin Macchiato", group: ThemeGroup.Muted, order: 7 },
+        RegistryEntry { id: "catppuccin-mocha", label: "Catppuccin Mocha", group: ThemeGroup.Muted, order: 4 },
+        RegistryEntry { id: "omarchy-anduril-bluechip", label: "Anduril Bluechip · Omarchy", group: ThemeGroup.Bright, order: 6 },
+        RegistryEntry { id: "omarchy-ethereal", label: "Ethereal · Omarchy", group: ThemeGroup.Muted, order: 8 },
+        RegistryEntry { id: "omarchy-everforest", label: "Everforest · Omarchy", group: ThemeGroup.Muted, order: 19 },
+        RegistryEntry { id: "omarchy-flexoki-light", label: "Flexoki Light · Omarchy", group: ThemeGroup.Muted, order: 9 },
+        RegistryEntry { id: "omarchy-gruvbox", label: "Gruvbox · Omarchy", group: ThemeGroup.Muted, order: 10 },
+        RegistryEntry { id: "omarchy-hackerman", label: "Hackerman · Omarchy", group: ThemeGroup.Bright, order: 7 },
+        RegistryEntry { id: "omarchy-jade-horse", label: "Jade Horse · Omarchy", group: ThemeGroup.Muted, order: 18 },
+        RegistryEntry { id: "omarchy-kanagawa", label: "Kanagawa · Omarchy", group: ThemeGroup.Muted, order: 11 },
+        RegistryEntry { id: "omarchy-last-horizon", label: "Last Horizon · Omarchy", group: ThemeGroup.Muted, order: 12 },
+        RegistryEntry { id: "omarchy-lumon", label: "Lumon · Omarchy", group: ThemeGroup.Bright, order: 8 },
+        RegistryEntry { id: "omarchy-lupine", label: "Lupine · Omarchy", group: ThemeGroup.Muted, order: 17 },
+        RegistryEntry { id: "omarchy-matte-black", label: "Matte Black · Omarchy", group: ThemeGroup.Classic, order: 4 },
+        RegistryEntry { id: "omarchy-miasma", label: "Miasma · Omarchy", group: ThemeGroup.Muted, order: 20 },
+        RegistryEntry { id: "omarchy-nord", label: "Nord · Omarchy", group: ThemeGroup.Muted, order: 13 },
+        RegistryEntry { id: "omarchy-retro-82", label: "Retro 82 · Omarchy", group: ThemeGroup.Muted, order: 21 },
+        RegistryEntry { id: "omarchy-ristretto", label: "Ristretto · Omarchy", group: ThemeGroup.Muted, order: 14 },
+        RegistryEntry { id: "omarchy-rose-pine", label: "Rose Pine · Omarchy", group: ThemeGroup.Muted, order: 15 },
+        RegistryEntry { id: "omarchy-solitude", label: "Solitude · Omarchy", group: ThemeGroup.Muted, order: 16 },
+        RegistryEntry { id: "omarchy-starship", label: "Starship · Omarchy", group: ThemeGroup.Bright, order: 5 },
+        RegistryEntry { id: "omarchy-tokyo-night", label: "Tokyo Night · Omarchy", group: ThemeGroup.Bright, order: 4 },
+        RegistryEntry { id: "omarchy-vantablack", label: "Vantablack · Omarchy", group: ThemeGroup.Classic, order: 5 },
+        RegistryEntry { id: "omarchy-white", label: "White · Omarchy", group: ThemeGroup.Bright, order: 9 },
+        RegistryEntry { id: "vercel-light", label: "Vercel Light", group: ThemeGroup.Classic, order: 3 },
+        RegistryEntry { id: "white-christmas", label: "White Christmas", group: ThemeGroup.Expressive, order: 8 },
+    ]
+}
+
+pub fn extended_registry() -> Vec<RegistryEntry> {
+    let out = builtin_registry()
+    let pack = pack_registry()
+    for i in 0..pack.len() {
+        out.push(RegistryEntry {
+            id: pack[i].id.clone(),
+            label: pack[i].label.clone(),
+            group: pack[i].group,
+            order: pack[i].order,
+        })
+    }
+    out
+}
+
+priv fn cmp_str(a: str, b: str) -> Ordering {
+    let min_len = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..min_len {
+        let ba = a.byte(i)
+        let bb = b.byte(i)
+        if ba < bb { return Ordering.Less }
+        if ba > bb { return Ordering.Greater }
+    }
+    if a.len() < b.len() {
+        Ordering.Less
+    } else if a.len() > b.len() {
+        Ordering.Greater
+    } else {
+        Ordering.Equal
+    }
+}
+
+/// Parse and validate the twenty-two embedded built-in themes, sorted by ID.
+pub fn builtin_themes() -> Vec<Theme> fails { ThemeError } {
+    let sources = builtin_json_sources()
+    let themes: Vec<Theme> = Vec.with_capacity(sources.len())
+    for i in 0..sources.len() {
+        themes.push(Theme.from_json_str(sources[i])?)
+    }
+    themes.sort_by { a, b => cmp_str(a.id.value, b.id.value) }
+    themes
+}
+
+/// Parse and validate the thirty embedded pack themes, sorted by ID.
+pub fn pack_themes() -> Vec<Theme> fails { ThemeError } {
+    let sources = pack_json_sources()
+    let themes: Vec<Theme> = Vec.with_capacity(sources.len())
+    for i in 0..sources.len() {
+        themes.push(Theme.from_json_str(sources[i])?)
+    }
+    themes.sort_by { a, b => cmp_str(a.id.value, b.id.value) }
+    themes
+}
+
+/// Parse and validate all fifty-two themes (core plus pack), sorted by ID.
+pub fn all_themes() -> Vec<Theme> fails { ThemeError } {
+    let themes = builtin_themes()?
+    let pack = pack_themes()?
+    for i in 0..pack.len() {
+        themes.push(Theme {
+            id: ThemeId { value: pack[i].id.value.clone() },
+            mode: pack[i].mode,
+            tokens: pack[i].tokens,
+        })
+    }
+    themes.sort_by { a, b => cmp_str(a.id.value, b.id.value) }
+    themes
+}
+
+/// Verify that `themes` matches `registry` 1-to-1 and return picker entries in display order.
+pub fn picker_entries_for(themes: [Theme], registry: [RegistryEntry]) -> Vec<PickerEntry> fails { ThemeError } {
+    if themes.len() != registry.len() {
+        fail ThemeError.RegistryMismatch {
+            reason: "the registry and the theme set have different sizes",
+        }
+    }
+    let entries: Vec<PickerEntry> = Vec.with_capacity(registry.len())
+    for ri in 0..registry.len() {
+        let reg = registry[ri]
+        let found: Option<u64> = .None
+        for ti in 0..themes.len() {
+            if themes[ti].id.value == reg.id {
+                found = .Some(ti)
+                break
+            }
+        }
+        let .Some(idx) = found else {
+            fail ThemeError.RegistryMismatch {
+                reason: "a registry entry has no matching theme",
+            }
+        }
+        let th = themes[idx]
+        entries.push(PickerEntry {
+            id: ThemeId { value: th.id.value.clone() },
+            label: reg.label.clone(),
+            mode: th.mode,
+            group: reg.group,
+            order: reg.order,
+            swatches: [
+                PickerSwatch { name: "Canvas", value: th.tokens.bg_canvas },
+                PickerSwatch { name: "Surface", value: th.tokens.bg_surface },
+                PickerSwatch { name: "Accent", value: th.tokens.accent_solid },
+            ],
+        })
+    }
+    for ti in 0..themes.len() {
+        let matched = false
+        for ri in 0..registry.len() {
+            if registry[ri].id == themes[ti].id.value {
+                matched = true
+                break
+            }
+        }
+        if !matched {
+            fail ThemeError.RegistryMismatch {
+                reason: "a theme has no registry entry",
+            }
+        }
+    }
+    entries.sort_by { a, b =>
+        let ga = a.group.order()
+        let gb = b.group.order()
+        if ga < gb { return Ordering.Less }
+        if ga > gb { return Ordering.Greater }
+        if a.order < b.order { return Ordering.Less }
+        if a.order > b.order { return Ordering.Greater }
+        cmp_str(a.id.value, b.id.value)
+    }
+    entries
+}
+
+/// Picker metadata for the 22 built-in core themes, in display order.
+pub fn builtin_picker_entries() -> Vec<PickerEntry> fails { ThemeError } {
+    let themes = builtin_themes()?
+    let reg = builtin_registry()
+    picker_entries_for(themes.view_of(), reg.view_of())?
+}
+
+/// Picker metadata for all 52 themes (core + pack), in display order.
+pub fn all_picker_entries() -> Vec<PickerEntry> fails { ThemeError } {
+    let themes = all_themes()?
+    let reg = extended_registry()
+    picker_entries_for(themes.view_of(), reg.view_of())?
+}
+
+/// A whole-theme preference resolved from stored values.
+@derive(Eq)
+pub enum WholeThemePreference {
+    Theme { id: str },
+    System,
+}
+
+priv fn has_theme_id(themes: [Theme], id: str) -> bool {
+    for i in 0..themes.len() {
+        if themes[i].id.value == id {
+            return true
+        }
+    }
+    false
+}
+
+/// Resolve the effective whole-theme preference from stored v2 / legacy v1 values.
+pub fn resolve_whole_theme_preference(
+    themes: [Theme],
+    stored_v2: Option<str>,
+    legacy_theme: Option<str>,
+    legacy_skin: Option<str>,
+) -> WholeThemePreference {
+    if stored_v2 is .Some(val) {
+        if val != "system" && has_theme_id(themes, val) {
+            return WholeThemePreference.Theme { id: val.clone() }
+        }
+        return WholeThemePreference.System
+    }
+    if legacy_theme is .Some(val) {
+        for i in 0..themes.len() {
+            if themes[i].id.value == val && themes[i].is_high_contrast() {
+                return WholeThemePreference.Theme { id: val.clone() }
+            }
+        }
+    }
+    if legacy_skin is .Some(skin) {
+        let migrations = legacy_skin_migration()
+        for i in 0..migrations.len() {
+            let (leg_skin, theme_id) = migrations[i]
+            if leg_skin == skin && has_theme_id(themes, theme_id) {
+                return WholeThemePreference.Theme { id: theme_id.clone() }
+            }
+        }
+    }
+    if legacy_theme is .Some(val) {
+        if val != "system" && has_theme_id(themes, val) {
+            return WholeThemePreference.Theme { id: val.clone() }
+        }
+    }
+    WholeThemePreference.System
+}

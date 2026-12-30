@@ -1,0 +1,67 @@
+namespace vaelstan.ui;
+
+test "palette_converts_all_52_shared_themes" {
+    let themes = vaelstan.themes.all_themes()?
+    assert themes.len() == 52
+    for i in 0..themes.len() {
+        let pal = UiPalette.from_theme(themes[i])
+        if themes[i].is_high_contrast() {
+            assert pal.is_high_contrast
+            assert pal.border_w == 2.0
+        } else {
+            assert !pal.is_high_contrast
+            assert pal.border_w == 1.0
+        }
+    }
+}
+
+test "shell_rail_collapse_and_palette_immediate_commit" {
+    let state = AppState.new()?
+    assert state.active_theme_id == "obsidian-amethyst"
+    assert !state.rail_collapsed
+    assert !state.palette_open
+
+    apply_msg(mut state, Msg.ToggleRail)
+    assert state.rail_collapsed
+
+    apply_msg(mut state, Msg.OpenPalette)
+    assert state.palette_open
+
+    // Immediate theme commit from palette closes palette and preserves rail state & route
+    apply_msg(mut state, Msg.CommitTheme { id: "high-contrast-dark" })
+    assert !state.palette_open
+    assert state.rail_collapsed
+    assert state.route == Route.Workspace
+    assert state.active_theme_id == "high-contrast-dark"
+    assert state.palette.border_w == 2.0
+}
+
+test "staged_appearance_picker_apply_and_cancel" {
+    let state = AppState.new()?
+    apply_msg(mut state, Msg.Navigate { route: Route.Appearance })
+    apply_msg(mut state, Msg.StageTheme { id: "shades-of-jade" })
+    assert state.active_theme_id == "obsidian-amethyst"
+    assert state.staged_theme_id == "shades-of-jade"
+
+    apply_msg(mut state, Msg.CancelStagedTheme)
+    assert state.staged_theme_id == "obsidian-amethyst"
+    assert state.active_theme_id == "obsidian-amethyst"
+
+    apply_msg(mut state, Msg.StageTheme { id: "shades-of-jade" })
+    apply_msg(mut state, Msg.ApplyStagedTheme)
+    assert state.active_theme_id == "shades-of-jade"
+}
+
+test "headless_draw_produces_retained_tree" {
+    let state = AppState.new()?
+    let view = ui.View.new<Msg>(256, 1080.0, 720.0)
+    view.begin()
+    draw(state, mut view)
+    assert view.node_count() > 5
+
+    apply_msg(mut state, Msg.OpenPalette)
+    let view2 = ui.View.new<Msg>(256, 1080.0, 720.0)
+    view2.begin()
+    draw(state, mut view2)
+    assert view2.node_count() > view.node_count()
+}

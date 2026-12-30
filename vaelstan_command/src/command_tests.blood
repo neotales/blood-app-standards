@@ -1,0 +1,123 @@
+namespace vaelstan.command;
+
+priv fn mini_spec() -> Command {
+    Command {
+        name: "mini",
+        about: "tiny CLI",
+        subcommands: [
+            Command {
+                name: "list",
+                about: "list items",
+                subcommands: [],
+                options: [
+                    OptionSpec {
+                        name: "limit",
+                        short: .Some('n'),
+                        kind: OptionKind.U64,
+                        required: false,
+                        repeatable: false,
+                        value_name: "N",
+                        about: "maximum items",
+                    },
+                    OptionSpec {
+                        name: "all",
+                        short: .None,
+                        kind: OptionKind.Flag,
+                        required: false,
+                        repeatable: false,
+                        value_name: "",
+                        about: "include all",
+                    },
+                ],
+                positionals: [],
+            },
+            Command {
+                name: "check",
+                about: "check a file",
+                subcommands: [],
+                options: [],
+                positionals: [
+                    PositionalSpec {
+                        name: "file",
+                        kind: PositionalKind.Path,
+                        required: false,
+                        variadic: false,
+                    },
+                ],
+            },
+        ],
+        options: [],
+        positionals: [],
+    }
+}
+
+test "spec_validation_passes_on_valid_tree" {
+    let spec = mini_spec()
+    spec.validate() catch { _ => {
+        assert false
+        return
+    } }
+}
+
+test "parse_subcommand_options_and_help" {
+    let spec = mini_spec()
+    let args: Vec<str> = ["list", "-n", "42", "--all"]
+    let out = parse(spec, args.view_of()) catch { _ => {
+        assert false
+        return
+    } }
+    assert out is Outcome.Parsed { .. }
+    if out is Outcome.Parsed { parsed } {
+        assert parsed.path.len() == 2
+        assert parsed.path[1] == "list"
+        assert parsed.flag("all")
+        assert parsed.option_u64("limit") == .Some(42)
+    }
+
+    let help_args: Vec<str> = ["list", "-h"]
+    let h_out = parse(spec, help_args.view_of()) catch { _ => {
+        assert false
+        return
+    } }
+    assert h_out is Outcome.Help { .. }
+}
+
+test "double_dash_allows_dash_h_as_file" {
+    let spec = mini_spec()
+    let args: Vec<str> = ["check", "--", "-h"]
+    let out = parse(spec, args.view_of()) catch { _ => {
+        assert false
+        return
+    } }
+    if out is Outcome.Parsed { parsed } {
+        assert parsed.positionals.len() == 1
+        assert parsed.positionals[0] == "-h"
+    } else {
+        assert false
+    }
+}
+
+test "unknown_command_and_sanitized_diagnostic" {
+    let spec = mini_spec()
+    let args: Vec<str> = ["bad\ncmd"]
+    let res = try parse(spec, args.view_of())
+    assert res.is_err()
+    if res.err() is .Some(err) {
+        assert err.kind == UsageErrorKind.UnknownCommand
+        assert !err.detail.contains("\n")
+    }
+}
+
+test "generate_completions_all_five_shells" {
+    let spec = mini_spec()
+    let shells = [Shell.Bash, Shell.Zsh, Shell.Fish, Shell.PowerShell, Shell.Nushell]
+    for i in 0..shells.len() {
+        let script = generate_completion(spec, shells[i]) catch { _ => {
+            assert false
+            return
+        } }
+        assert script.contains("mini")
+        assert script.contains("list")
+        assert script.contains("--limit")
+    }
+}

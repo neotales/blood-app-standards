@@ -1,0 +1,9 @@
+Workspace {
+    members: [
+        "vaelstan_themes"
+        "vaelstan_command"
+        "vaelstan_shell_env"
+        "vaelstan_cli"
+        "vaelstan_ui"
+    ]
+}

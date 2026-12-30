@@ -1,0 +1,450 @@
+namespace vaelstan.command;
+
+/// Stable error kind for command-line usage errors.
+@derive(Copy, Eq, Hash)
+pub enum UsageErrorKind {
+    MissingCommand,
+    UnknownCommand,
+    UnknownOption,
+    DuplicateOption,
+    MissingValue,
+    UnexpectedValue,
+    InvalidValue,
+    MissingRequiredOption,
+    MissingRequiredPositional,
+    UnexpectedPositional,
+    TrailingAfterHelp,
+}
+
+/// Structured command-line usage error with sanitized diagnostic rendering.
+@derive(Eq)
+pub struct UsageError {
+    pub kind: UsageErrorKind,
+    pub path: Vec<str>,
+    pub detail: str,
+    pub usage: str,
+}
+
+pub fn UsageError.render_diagnostic(err: UsageError) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("error: ")
+    out.push_str(err.detail)
+    out.push_byte('\n')
+    out.push_str(err.usage)
+    out.push_byte('\n')
+    out.to_str() catch { std.Malformed { .. } => "error: usage error\n" }
+}
+
+/// One typed option value recorded during parsing.
+@derive(Eq)
+pub enum OptionValue {
+    Flag,
+    String { value: str },
+    Path { value: str },
+    U64 { value: u64 },
+    I64 { value: i64 },
+}
+
+/// One option occurrence in command-line order.
+@derive(Eq)
+pub struct OrderedOption {
+    pub name: str,
+    pub value: OptionValue,
+}
+
+/// Parsed command-line arguments.
+@derive(Eq)
+pub struct Parsed {
+    pub path: Vec<str>,
+    pub options: Vec<OrderedOption>,
+    pub positionals: Vec<str>,
+}
+
+pub fn Parsed.flag(p: Parsed, name: str) -> bool {
+    for i in 0..p.options.len() {
+        if p.options[i].name == name {
+            if p.options[i].value is OptionValue.Flag {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub fn Parsed.count(p: Parsed, name: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..p.options.len() {
+        if p.options[i].name == name {
+            n += 1
+        }
+    }
+    n
+}
+
+pub fn Parsed.string(p: Parsed, name: str) -> Option<str> {
+    for i in 0..p.options.len() {
+        if p.options[i].name == name {
+            if p.options[i].value is OptionValue.String { value } {
+                return .Some(value.clone())
+            }
+        }
+    }
+    .None
+}
+
+pub fn Parsed.strings(p: Parsed, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..p.options.len() {
+        if p.options[i].name == name {
+            if p.options[i].value is OptionValue.String { value } {
+                out.push(value.clone())
+            }
+        }
+    }
+    out
+}
+
+pub fn Parsed.value_path(p: Parsed, name: str) -> Option<str> {
+    for i in 0..p.options.len() {
+        if p.options[i].name == name {
+            if p.options[i].value is OptionValue.Path { value } {
+                return .Some(value.clone())
+            }
+        }
+    }
+    .None
+}
+
+pub fn Parsed.value_paths(p: Parsed, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..p.options.len() {
+        if p.options[i].name == name {
+            if p.options[i].value is OptionValue.Path { value } {
+                out.push(value.clone())
+            }
+        }
+    }
+    out
+}
+
+pub fn Parsed.option_u64(p: Parsed, name: str) -> Option<u64> {
+    for i in 0..p.options.len() {
+        if p.options[i].name == name {
+            if p.options[i].value is OptionValue.U64 { value } {
+                return .Some(value)
+            }
+        }
+    }
+    .None
+}
+
+pub fn Parsed.option_i64(p: Parsed, name: str) -> Option<i64> {
+    for i in 0..p.options.len() {
+        if p.options[i].name == name {
+            if p.options[i].value is OptionValue.I64 { value } {
+                return .Some(value)
+            }
+        }
+    }
+    .None
+}
+
+/// Outcome of parsing argv against a static command tree.
+@derive(Eq)
+pub enum Outcome {
+    Help { text: str },
+    Parsed { parsed: Parsed },
+}
+
+/// Sanitize an untrusted CLI token for stderr diagnostics (replace control chars with `?`, max 200 bytes).
+pub fn sanitize_token(tok: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let limit = if tok.len() > 200 { 200 } else { tok.len() }
+    for i in 0..limit {
+        let b = tok.byte(i)
+        if b < 32 || b == 127 {
+            out.push_byte('?')
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => "?" }
+}
+
+priv fn make_error(kind: UsageErrorKind, path: [str], cmd: Command, detail: str) -> UsageError {
+    let path_copy: Vec<str> = Vec.with_capacity(path.len())
+    for i in 0..path.len() {
+        path_copy.push(path[i].clone())
+    }
+    UsageError {
+        kind: kind,
+        path: move path_copy,
+        detail: detail.clone(),
+        usage: render_usage_line(path, cmd),
+    }
+}
+
+priv fn find_long_option(cmd: Command, name: str) -> Option<u64> {
+    for i in 0..cmd.options.len() {
+        if cmd.options[i].name == name {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn find_short_option(cmd: Command, ch: u8) -> Option<u64> {
+    for i in 0..cmd.options.len() {
+        if cmd.options[i].short is .Some(s) {
+            if s == ch {
+                return .Some(i)
+            }
+        }
+    }
+    .None
+}
+
+priv fn parse_typed_value(opt: OptionSpec, raw: str, path: [str], cmd: Command) -> OptionValue fails { UsageError } {
+    match opt.kind {
+        OptionKind.Flag => OptionValue.Flag,
+        OptionKind.String => OptionValue.String { value: raw.clone() },
+        OptionKind.Path => OptionValue.Path { value: raw.clone() },
+        OptionKind.U64 => {
+            let v = std.num.parse_u64(raw) catch {
+                std.Malformed { .. } => {
+                    let clean = sanitize_token(raw)
+                    let oname = opt.name
+                    fail make_error(UsageErrorKind.InvalidValue, path, cmd, "invalid integer value \"$clean\" for --$oname")
+                },
+                std.Overflow { .. } => {
+                    let clean = sanitize_token(raw)
+                    let oname = opt.name
+                    fail make_error(UsageErrorKind.InvalidValue, path, cmd, "integer overflow \"$clean\" for --$oname")
+                },
+            }
+            OptionValue.U64 { value: v }
+        },
+        OptionKind.I64 => {
+            let v = std.num.parse_i64(raw) catch {
+                std.Malformed { .. } => {
+                    let clean = sanitize_token(raw)
+                    let oname = opt.name
+                    fail make_error(UsageErrorKind.InvalidValue, path, cmd, "invalid signed integer \"$clean\" for --$oname")
+                },
+                std.Overflow { .. } => {
+                    let clean = sanitize_token(raw)
+                    let oname = opt.name
+                    fail make_error(UsageErrorKind.InvalidValue, path, cmd, "integer overflow \"$clean\" for --$oname")
+                },
+            }
+            OptionValue.I64 { value: v }
+        },
+    }
+}
+
+priv fn check_required_options(cmd: Command, seen: Set<str>, path: [str]) fails { UsageError } {
+    for i in 0..cmd.options.len() {
+        let opt = cmd.options[i]
+        if opt.required && !seen.contains(opt.name) {
+            let oname = opt.name
+            fail make_error(UsageErrorKind.MissingRequiredOption, path, cmd, "missing required option --$oname")
+        }
+    }
+}
+
+priv fn parse_at(
+    cmd: Command,
+    args: [str],
+    start: u64,
+    move path: Vec<str>,
+    move options: Vec<OrderedOption>,
+) -> Outcome fails { UsageError } {
+    let seen_here: Set<str> = Set.new()
+    let positionals: Vec<str> = []
+    let after_dd = false
+    let i = start
+
+    while i < args.len() {
+        let tok = args[i]
+        if !after_dd && tok == "--" {
+            after_dd = true
+            i += 1
+            continue
+        }
+        if !after_dd && (tok == "-h" || tok == "--help") {
+            if i + 1 < args.len() {
+                let extra = sanitize_token(args[i + 1])
+                fail make_error(UsageErrorKind.TrailingAfterHelp, path.view_of(), cmd, "unexpected argument \"$extra\" after $tok")
+            }
+            return Outcome.Help { text: render_help(path.view_of(), cmd) }
+        }
+        if !after_dd && tok.starts_with("--") && tok.len() > 2 {
+            let body = tok[2..tok.len()]
+            let eq_idx: Option<u64> = .None
+            for bi in 0..body.len() {
+                if body.byte(bi) == '=' {
+                    eq_idx = .Some(bi)
+                    break
+                }
+            }
+            let opt_name = match eq_idx {
+                .Some(eq) => body[0..eq].clone(),
+                .None => body.clone(),
+            }
+            let inline_val: Option<str> = match eq_idx {
+                .Some(eq) => .Some(body[eq + 1..body.len()].clone()),
+                .None => .None,
+            }
+            let .Some(oi) = find_long_option(cmd, opt_name) else {
+                let clean = sanitize_token(tok)
+                fail make_error(UsageErrorKind.UnknownOption, path.view_of(), cmd, "unknown option \"$clean\"")
+            }
+            let opt = cmd.options[oi]
+            if !opt.repeatable && seen_here.contains(opt.name) {
+                let oname = opt.name
+                fail make_error(UsageErrorKind.DuplicateOption, path.view_of(), cmd, "option --$oname cannot be repeated")
+            }
+            seen_here.insert(opt.name.clone())
+            if opt.kind == OptionKind.Flag {
+                if inline_val.is_some() {
+                    let oname = opt.name
+                    fail make_error(UsageErrorKind.UnexpectedValue, path.view_of(), cmd, "flag --$oname does not accept a value")
+                }
+                options.push(OrderedOption { name: opt.name.clone(), value: OptionValue.Flag })
+                i += 1
+            } else {
+                let raw_val = match inline_val {
+                    .Some(v) => v,
+                    .None => {
+                        if i + 1 >= args.len() {
+                            let oname = opt.name
+                            fail make_error(UsageErrorKind.MissingValue, path.view_of(), cmd, "missing value for option --$oname")
+                        }
+                        let next = args[i + 1]
+                        if next.len() > 1 && next.byte(0) == '-' {
+                            let oname = opt.name
+                            fail make_error(UsageErrorKind.MissingValue, path.view_of(), cmd, "missing value for option --$oname")
+                        }
+                        i += 1
+                        next.clone()
+                    },
+                }
+                let val = parse_typed_value(opt, raw_val, path.view_of(), cmd)?
+                options.push(OrderedOption { name: opt.name.clone(), value: move val })
+                i += 1
+            }
+            continue
+        }
+        if !after_dd && tok.len() >= 2 && tok.byte(0) == '-' {
+            let short_ch = tok.byte(1)
+            let inline_val: Option<str> = if tok.len() == 2 {
+                .None
+            } else if tok.len() >= 3 && tok.byte(2) == '=' {
+                .Some(tok[3..tok.len()].clone())
+            } else {
+                let clean = sanitize_token(tok)
+                fail make_error(UsageErrorKind.UnknownOption, path.view_of(), cmd, "unknown option \"$clean\"")
+            }
+            let .Some(oi) = find_short_option(cmd, short_ch) else {
+                let clean = sanitize_token(tok)
+                fail make_error(UsageErrorKind.UnknownOption, path.view_of(), cmd, "unknown option \"$clean\"")
+            }
+            let opt = cmd.options[oi]
+            if !opt.repeatable && seen_here.contains(opt.name) {
+                let oname = opt.name
+                fail make_error(UsageErrorKind.DuplicateOption, path.view_of(), cmd, "option --$oname cannot be repeated")
+            }
+            seen_here.insert(opt.name.clone())
+            if opt.kind == OptionKind.Flag {
+                if inline_val.is_some() {
+                    let oname = opt.name
+                    fail make_error(UsageErrorKind.UnexpectedValue, path.view_of(), cmd, "flag --$oname does not accept a value")
+                }
+                options.push(OrderedOption { name: opt.name.clone(), value: OptionValue.Flag })
+                i += 1
+            } else {
+                let raw_val = match inline_val {
+                    .Some(v) => v,
+                    .None => {
+                        if i + 1 >= args.len() {
+                            let oname = opt.name
+                            fail make_error(UsageErrorKind.MissingValue, path.view_of(), cmd, "missing value for option --$oname")
+                        }
+                        let next = args[i + 1]
+                        if next.len() > 1 && next.byte(0) == '-' {
+                            let oname = opt.name
+                            fail make_error(UsageErrorKind.MissingValue, path.view_of(), cmd, "missing value for option --$oname")
+                        }
+                        i += 1
+                        next.clone()
+                    },
+                }
+                let val = parse_typed_value(opt, raw_val, path.view_of(), cmd)?
+                options.push(OrderedOption { name: opt.name.clone(), value: move val })
+                i += 1
+            }
+            continue
+        }
+
+        // Non-option token: either subcommand (for branch) or positional (for leaf)
+        if !cmd.subcommands.is_empty() {
+            check_required_options(cmd, seen_here, path.view_of())?
+            let sub_idx: Option<u64> = .None
+            for si in 0..cmd.subcommands.len() {
+                if cmd.subcommands[si].name == tok {
+                    sub_idx = .Some(si)
+                    break
+                }
+            }
+            let .Some(si) = sub_idx else {
+                let clean = sanitize_token(tok)
+                fail make_error(UsageErrorKind.UnknownCommand, path.view_of(), cmd, "unknown command \"$clean\"")
+            }
+            path.push(cmd.subcommands[si].name.clone())
+            return parse_at(cmd.subcommands[si], args, i + 1, move path, move options)?
+        }
+
+        positionals.push(tok.clone())
+        i += 1
+    }
+
+    if !cmd.subcommands.is_empty() {
+        fail make_error(UsageErrorKind.MissingCommand, path.view_of(), cmd, "a subcommand is required")
+    }
+
+    check_required_options(cmd, seen_here, path.view_of())?
+
+    let min_pos: u64 = 0
+    let has_variadic = false
+    for pi in 0..cmd.positionals.len() {
+        if cmd.positionals[pi].required {
+            min_pos += 1
+        }
+        if cmd.positionals[pi].variadic {
+            has_variadic = true
+        }
+    }
+    if positionals.len() < min_pos {
+        let missing_name = cmd.positionals[positionals.len()].name
+        fail make_error(UsageErrorKind.MissingRequiredPositional, path.view_of(), cmd, "missing required argument <$missing_name>")
+    }
+    if !has_variadic && positionals.len() > cmd.positionals.len() {
+        let extra = sanitize_token(positionals[cmd.positionals.len()])
+        fail make_error(UsageErrorKind.UnexpectedPositional, path.view_of(), cmd, "unexpected argument \"$extra\"")
+    }
+
+    Outcome.Parsed {
+        parsed: Parsed {
+            path: move path,
+            options: move options,
+            positionals: move positionals,
+        },
+    }
+}
+
+/// Parse `args` (without argv[0]) against `spec`.
+pub fn parse(spec: Command, args: [str]) -> Outcome fails { UsageError } {
+    let path: Vec<str> = [spec.name.clone()]
+    let options: Vec<OrderedOption> = []
+    parse_at(spec, args, 0, move path, move options)?
+}

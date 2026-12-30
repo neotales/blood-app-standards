@@ -1,0 +1,97 @@
+namespace vaelstan.ui;
+
+/// Convert a validated `#RRGGBB` Astra theme color to a Blood `ui.Color`.
+pub fn to_ui_color(c: vaelstan.themes.Color) -> ui.Color {
+    ui.Color.srgb(c.r, c.g, c.b, 1.0)
+}
+
+/// Convert a validated `#RRGGBB` Astra theme color with custom alpha.
+pub fn to_ui_color_alpha(c: vaelstan.themes.Color, alpha: f32) -> ui.Color {
+    ui.Color.srgb(c.r, c.g, c.b, alpha)
+}
+
+/// Resolved Blood `pkg/ui` palette derived from one shared `vaelstan.themes.Theme`.
+/// Never forks tokens: every color comes straight from the 31-token Astra schema.
+@derive(Copy, Eq)
+pub struct UiPalette {
+    pub is_dark: bool,
+    pub is_high_contrast: bool,
+    pub border_w: f32,
+    pub bg_canvas: ui.Color,
+    pub bg_surface: ui.Color,
+    pub bg_elevated: ui.Color,
+    pub bg_sunken: ui.Color,
+    pub bg_scrim: ui.Color,
+    pub border_subtle: ui.Color,
+    pub border_default: ui.Color,
+    pub border_strong: ui.Color,
+    pub text_primary: ui.Color,
+    pub text_secondary: ui.Color,
+    pub text_muted: ui.Color,
+    pub accent_solid: ui.Color,
+    pub accent_hover: ui.Color,
+    pub accent_text: ui.Color,
+    pub accent_tint: ui.Color,
+    pub text_on_accent: ui.Color,
+    pub focus_ring: ui.Color,
+    pub house_purple: ui.Color,
+    pub status_success: ui.Color,
+    pub status_success_tint: ui.Color,
+    pub status_warn: ui.Color,
+    pub status_warn_tint: ui.Color,
+    pub status_danger: ui.Color,
+    pub status_danger_tint: ui.Color,
+    pub status_info: ui.Color,
+    pub status_info_tint: ui.Color,
+}
+
+/// Build a native Blood `pkg/ui` palette from a validated Astra theme.
+pub fn UiPalette.from_theme(t: vaelstan.themes.Theme) -> UiPalette {
+    let hc = t.is_high_contrast()
+    let bw: f32 = if hc { 2.0 } else { 1.0 }
+    let is_dark = match t.mode {
+        vaelstan.themes.ThemeMode.Dark => true,
+        vaelstan.themes.ThemeMode.Light => false,
+    }
+    UiPalette {
+        is_dark: is_dark,
+        is_high_contrast: hc,
+        border_w: bw,
+        bg_canvas: to_ui_color(t.tokens.bg_canvas),
+        bg_surface: to_ui_color(t.tokens.bg_surface),
+        bg_elevated: to_ui_color(t.tokens.bg_elevated),
+        bg_sunken: to_ui_color(t.tokens.bg_sunken),
+        bg_scrim: to_ui_color_alpha(t.tokens.bg_scrim, 0.72),
+        border_subtle: to_ui_color(t.tokens.border_subtle),
+        border_default: to_ui_color(t.tokens.border_default),
+        border_strong: to_ui_color(t.tokens.border_strong),
+        text_primary: to_ui_color(t.tokens.text_primary),
+        text_secondary: to_ui_color(t.tokens.text_secondary),
+        text_muted: to_ui_color(t.tokens.text_muted),
+        accent_solid: to_ui_color(t.tokens.accent_solid),
+        accent_hover: to_ui_color(t.tokens.accent_hover),
+        accent_text: to_ui_color(t.tokens.accent_text),
+        accent_tint: to_ui_color(t.tokens.accent_tint),
+        text_on_accent: to_ui_color(t.tokens.text_on_accent),
+        focus_ring: to_ui_color(t.tokens.focus_ring),
+        house_purple: to_ui_color(t.tokens.house_purple),
+        status_success: to_ui_color(t.tokens.status_success),
+        status_success_tint: to_ui_color(t.tokens.status_success_tint),
+        status_warn: to_ui_color(t.tokens.status_warn),
+        status_warn_tint: to_ui_color(t.tokens.status_warn_tint),
+        status_danger: to_ui_color(t.tokens.status_danger),
+        status_danger_tint: to_ui_color(t.tokens.status_danger_tint),
+        status_info: to_ui_color(t.tokens.status_info),
+        status_info_tint: to_ui_color(t.tokens.status_info_tint),
+    }
+}
+
+/// Look up a `UiPalette` by theme ID from the 52 shared Astra themes.
+pub fn UiPalette.by_id(themes: [vaelstan.themes.Theme], id: str) -> Option<UiPalette> {
+    for i in 0..themes.len() {
+        if themes[i].id.value == id {
+            return .Some(UiPalette.from_theme(themes[i]))
+        }
+    }
+    .None
+}

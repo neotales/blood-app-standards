@@ -1,0 +1,486 @@
+namespace vaelstan.themes;
+
+priv fn font_sans_line() -> str {
+    "\"IBM Plex Sans\", ui-sans-serif, system-ui, sans-serif"
+}
+
+priv fn font_mono_line() -> str {
+    "\"JetBrains Mono\", ui-monospace, SFMono-Regular, monospace"
+}
+
+priv fn cmp_str_gen(a: str, b: str) -> Ordering {
+    let min_len = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..min_len {
+        let ba = a.byte(i)
+        let bb = b.byte(i)
+        if ba < bb { return Ordering.Less }
+        if ba > bb { return Ordering.Greater }
+    }
+    if a.len() < b.len() {
+        Ordering.Less
+    } else if a.len() > b.len() {
+        Ordering.Greater
+    } else {
+        Ordering.Equal
+    }
+}
+
+priv fn sorted_indices(themes: [Theme]) -> Vec<u64> fails { ThemeError } {
+    let idxs: Vec<u64> = Vec.with_capacity(themes.len())
+    for i in 0..themes.len() {
+        themes[i].validate()?
+        idxs.push(i)
+    }
+    idxs.sort_by { ia, ib => cmp_str_gen(themes[ia].id.value, themes[ib].id.value) }
+    for i in 1..idxs.len() {
+        let prev = themes[idxs[i - 1]].id.value
+        let curr = themes[idxs[i]].id.value
+        if prev == curr {
+            fail ThemeError.DuplicateThemeId { id: curr.clone() }
+        }
+    }
+    idxs
+}
+
+priv fn push_css_line(mut out: std.text.Builder, indent: str, text: str) {
+    out.push_str(indent)
+    out.push_str("  ")
+    out.push_str(text)
+    out.push_byte('\n')
+}
+
+priv fn push_theme_block(
+    mut out: std.text.Builder,
+    selector: str,
+    theme: Theme,
+    indent: str,
+    full: bool,
+    dark_high_contrast: bool,
+    light_high_contrast: bool,
+) {
+    out.push_str(indent)
+    out.push_str(selector)
+    out.push_str(" {\n")
+    let ms = theme.mode.as_str()
+    push_css_line(mut out, indent, "color-scheme: $ms;")
+    let pairs = theme.tokens.pairs()
+    for i in 0..pairs.len() {
+        let (name, color) = pairs[i]
+        let hex = color.to_hex()
+        push_css_line(mut out, indent, "$name: $hex;")
+    }
+    if full {
+        let sans = font_sans_line()
+        let mono = font_mono_line()
+        push_css_line(mut out, indent, "--vael-font-sans: $sans;")
+        push_css_line(mut out, indent, "--vael-font-mono: $mono;")
+        push_css_line(mut out, indent, "--vael-font-display: $sans;")
+        push_css_line(mut out, indent, "--vael-radius-sm: 0px;")
+        push_css_line(mut out, indent, "--vael-radius-md: 0px;")
+        push_css_line(mut out, indent, "--vael-radius-lg: 0px;")
+        let bw = if theme.is_high_contrast() { "2px" } else { "1px" }
+        push_css_line(mut out, indent, "--vael-border-width: $bw;")
+        push_css_line(mut out, indent, "--vael-border-style: solid;")
+        push_css_line(mut out, indent, "--vael-skin-tier: minimal;")
+    } else if theme.is_high_contrast() != dark_high_contrast
+        || theme.is_high_contrast() != light_high_contrast {
+        let bw = if theme.is_high_contrast() { "2px" } else { "1px" }
+        push_css_line(mut out, indent, "--vael-border-width: $bw;")
+    }
+    out.push_str(indent)
+    out.push_str("}\n")
+}
+
+priv fn find_fallback_index(themes: [Theme], idxs: [u64], mode: ThemeMode, preferred: str) -> u64 fails { ThemeError } {
+    for i in 0..idxs.len() {
+        let th = themes[idxs[i]]
+        if th.id.value == preferred && th.mode == mode {
+            return idxs[i]
+        }
+    }
+    for i in 0..idxs.len() {
+        let th = themes[idxs[i]]
+        if th.mode == mode {
+            return idxs[i]
+        }
+    }
+    fail ThemeError.MissingFallback { mode: mode }
+}
+
+/// Render validated themes as a deterministic CSS sheet.
+pub fn generate_css(themes: [Theme]) -> str fails { ThemeError } {
+    if themes.len() == 0 {
+        fail ThemeError.EmptyThemeSet
+    }
+    let idxs = sorted_indices(themes)?
+    let dark_i = find_fallback_index(themes, idxs.view_of(), ThemeMode.Dark, system_dark_id())?
+    let light_i = find_fallback_index(themes, idxs.view_of(), ThemeMode.Light, system_light_id())?
+    let dark_fb = themes[dark_i]
+    let light_fb = themes[light_i]
+    let dark_hc = dark_fb.is_high_contrast()
+    let light_hc = light_fb.is_high_contrast()
+
+    let out = std.text.Builder.with_capacity(4096)
+    out.push_str("/* vaelstan: generated from src/builtins/*.json by vaelstan-themes; do not edit. */\n")
+    push_theme_block(mut out, ":root", dark_fb, "", true, dark_hc, light_hc)
+    out.push_str("@media (prefers-color-scheme: light) {\n")
+    push_theme_block(mut out, ":root", light_fb, "  ", false, dark_hc, light_hc)
+    out.push_str("}\n")
+    for i in 0..idxs.len() {
+        let th = themes[idxs[i]]
+        let tid = th.id.value
+        let tmode = th.mode.as_str()
+        let selector = ":root[data-vael-theme=\"$tid\"][data-theme=\"$tmode\"]"
+        push_theme_block(mut out, selector, th, "", false, dark_hc, light_hc)
+    }
+    out.to_str()
+}
+
+/// Render the deterministic pack delivery sheet for the 30-theme pack set.
+pub fn generate_pack_css(themes: [Theme]) -> str fails { ThemeError } {
+    if themes.len() == 0 {
+        fail ThemeError.EmptyThemeSet
+    }
+    let idxs = sorted_indices(themes)?
+    let pack_reg = pack_registry()
+    let _ = picker_entries_for(themes, pack_reg.view_of())?
+    let builtins = builtin_themes()?
+    let dark_hc = false
+    let light_hc = false
+    let found_dark = false
+    let found_light = false
+    for i in 0..builtins.len() {
+        if builtins[i].id.value == system_dark_id() {
+            dark_hc = builtins[i].is_high_contrast()
+            found_dark = true
+        }
+        if builtins[i].id.value == system_light_id() {
+            light_hc = builtins[i].is_high_contrast()
+            found_light = true
+        }
+    }
+    if !found_dark {
+        fail ThemeError.MissingFallback { mode: ThemeMode.Dark }
+    }
+    if !found_light {
+        fail ThemeError.MissingFallback { mode: ThemeMode.Light }
+    }
+    let out = std.text.Builder.with_capacity(8192)
+    out.push_str("/* vaelstan pack: generated from src/builtins/pack/*.json by vaelstan-themes; do not edit. Inline after the core sheet. */\n")
+    for i in 0..idxs.len() {
+        let th = themes[idxs[i]]
+        let tid = th.id.value
+        let tmode = th.mode.as_str()
+        let selector = ":root[data-vael-theme=\"$tid\"][data-theme=\"$tmode\"]"
+        push_theme_block(mut out, selector, th, "", false, dark_hc, light_hc)
+    }
+    out.to_str()
+}
+
+priv fn json_escape(value: str) -> str {
+    let out = std.text.Builder.with_capacity(value.len())
+    for c in value.chars() {
+        if c == 34 {
+            out.push_str("\\\"")
+        } else if c == 92 {
+            out.push_str("\\\\")
+        } else if c == 10 {
+            out.push_str("\\n")
+        } else if c == 13 {
+            out.push_str("\\r")
+        } else if c == 9 {
+            out.push_str("\\t")
+        } else {
+            let _ = out.push_scalar(c)
+        }
+    }
+    out.to_str()
+}
+
+priv fn push_picker_swatch(mut out: std.text.Builder, indent: str, name: str, value: Color, last: bool) {
+    out.push_str(indent)
+    out.push_str("{\"name\": \"")
+    out.push_str(json_escape(name))
+    out.push_str("\", \"value\": \"")
+    out.push_str(value.to_hex())
+    out.push_str("\"}")
+    if !last {
+        out.push_str(",")
+    }
+    out.push_byte('\n')
+}
+
+priv fn generate_picker_json_with(themes: [Theme], registry: [RegistryEntry]) -> str fails { ThemeError } {
+    let idxs = sorted_indices(themes)?
+    let entries = picker_entries_for(themes, registry)?
+    let dark_i = find_fallback_index(themes, idxs.view_of(), ThemeMode.Dark, system_dark_id())?
+    let light_i = find_fallback_index(themes, idxs.view_of(), ThemeMode.Light, system_light_id())?
+    let dark_fb = themes[dark_i]
+    let light_fb = themes[light_i]
+
+    let out = std.text.Builder.with_capacity(8192)
+    out.push_str("{\n")
+    let pver = picker_metadata_version()
+    out.push_str("  \"version\": $pver,\n")
+    out.push_str("  \"storageKey\": \"")
+    out.push_str(json_escape(theme_preference_storage_key()))
+    out.push_str("\",\n")
+    out.push_str("  \"legacyStorageKey\": \"")
+    out.push_str(json_escape(legacy_theme_preference_storage_key()))
+    out.push_str("\",\n")
+    out.push_str("  \"personalSettingsStorageKey\": \"")
+    out.push_str(json_escape(personal_settings_storage_key()))
+    out.push_str("\",\n")
+    out.push_str("  \"system\": {\n")
+    out.push_str("    \"preference\": \"system\",\n")
+    let sdark = system_dark_id()
+    let slight = system_light_id()
+    out.push_str("    \"dark\": \"$sdark\",\n")
+    out.push_str("    \"light\": \"$slight\"\n")
+    out.push_str("  },\n")
+    out.push_str("  \"migration\": {\n")
+    out.push_str("    \"legacySkins\": {\n")
+    let mig = legacy_skin_migration()
+    for i in 0..mig.len() {
+        let (sk, tid) = mig[i]
+        out.push_str("      \"")
+        out.push_str(json_escape(sk))
+        out.push_str("\": \"")
+        out.push_str(json_escape(tid))
+        out.push_str("\"")
+        if i + 1 < mig.len() {
+            out.push_str(",")
+        }
+        out.push_byte('\n')
+    }
+    out.push_str("    },\n")
+    let contrast_ids: Vec<str> = []
+    for i in 0..idxs.len() {
+        let th = themes[idxs[i]]
+        if th.is_high_contrast() {
+            contrast_ids.push(th.id.value.clone())
+        }
+    }
+    out.push_str("    \"highContrastThemeIds\": [")
+    for i in 0..contrast_ids.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str("\"")
+        out.push_str(json_escape(contrast_ids[i]))
+        out.push_str("\"")
+    }
+    out.push_str("]\n")
+    out.push_str("  },\n")
+    out.push_str("  \"groups\": [\n")
+    let groups = theme_groups()
+    for i in 0..groups.len() {
+        let g = groups[i]
+        let gid = g.as_str()
+        let glabel = json_escape(g.label())
+        let gord = g.order()
+        out.push_str("    {\"id\": \"$gid\", \"label\": \"$glabel\", \"order\": $gord}")
+        if i + 1 < groups.len() {
+            out.push_str(",")
+        }
+        out.push_byte('\n')
+    }
+    out.push_str("  ],\n")
+    out.push_str("  \"prepaintModes\": {\n")
+    for i in 0..idxs.len() {
+        let th = themes[idxs[i]]
+        let tid = th.id.value
+        let tmode = th.mode.as_str()
+        out.push_str("    \"$tid\": \"$tmode\"")
+        if i + 1 < idxs.len() {
+            out.push_str(",")
+        }
+        out.push_byte('\n')
+    }
+    out.push_str("  },\n")
+    out.push_str("  \"themes\": [\n")
+    out.push_str("    {\n")
+    out.push_str("      \"id\": \"system\",\n")
+    out.push_str("      \"label\": \"System\",\n")
+    out.push_str("      \"mode\": null,\n")
+    out.push_str("      \"group\": null,\n")
+    out.push_str("      \"order\": -1,\n")
+    out.push_str("      \"swatches\": [\n")
+    push_picker_swatch(mut out, "        ", "Dark canvas", dark_fb.tokens.bg_canvas, false)
+    push_picker_swatch(mut out, "        ", "Light canvas", light_fb.tokens.bg_canvas, false)
+    push_picker_swatch(mut out, "        ", "Accent", dark_fb.tokens.accent_solid, true)
+    out.push_str("      ]\n")
+    out.push_str("    },\n")
+    for i in 0..entries.len() {
+        let e = entries[i]
+        let eid = e.id.value
+        let elabel = json_escape(e.label)
+        let emode = e.mode.as_str()
+        let egroup = e.group.as_str()
+        let eord = e.order
+        out.push_str("    {\n")
+        out.push_str("      \"id\": \"$eid\",\n")
+        out.push_str("      \"label\": \"$elabel\",\n")
+        out.push_str("      \"mode\": \"$emode\",\n")
+        out.push_str("      \"group\": \"$egroup\",\n")
+        out.push_str("      \"order\": $eord,\n")
+        out.push_str("      \"swatches\": [\n")
+        for si in 0..e.swatches.len() {
+            let sw = e.swatches[si]
+            push_picker_swatch(mut out, "        ", sw.name, sw.value, si + 1 == e.swatches.len())
+        }
+        out.push_str("      ]\n")
+        out.push_str("    }")
+        if i + 1 < entries.len() {
+            out.push_str(",")
+        }
+        out.push_byte('\n')
+    }
+    out.push_str("  ]\n")
+    out.push_str("}\n")
+    out.to_str()
+}
+
+/// Render deterministic picker metadata JSON for the 22 built-in core themes.
+pub fn generate_picker_json(themes: [Theme]) -> str fails { ThemeError } {
+    let reg = builtin_registry()
+    generate_picker_json_with(themes, reg.view_of())?
+}
+
+/// Render deterministic picker metadata JSON for all 52 themes (core + pack).
+pub fn generate_all_picker_json(themes: [Theme]) -> str fails { ThemeError } {
+    let reg = extended_registry()
+    generate_picker_json_with(themes, reg.view_of())?
+}
+
+priv fn generate_prepaint_js_for(themes: [Theme]) -> str fails { ThemeError } {
+    if themes.len() == 0 {
+        fail ThemeError.EmptyThemeSet
+    }
+    let idxs = sorted_indices(themes)?
+    let modes = std.text.Builder.with_capacity(idxs.len() * 32)
+    for i in 0..idxs.len() {
+        if i > 0 {
+            modes.push_str(", ")
+        }
+        let th = themes[idxs[i]]
+        modes.push_str("\"")
+        modes.push_str(th.id.value)
+        modes.push_str("\": \"")
+        modes.push_str(th.mode.as_str())
+        modes.push_str("\"")
+    }
+    let skins = legacy_skin_migration()
+    skins.sort_by { a, b => cmp_str_gen(a.0, b.0) }
+    let skin_map = std.text.Builder.with_capacity(skins.len() * 32)
+    for i in 0..skins.len() {
+        if i > 0 {
+            skin_map.push_str(", ")
+        }
+        let (sk, tid) = skins[i]
+        skin_map.push_str("\"")
+        skin_map.push_str(sk)
+        skin_map.push_str("\": \"")
+        skin_map.push_str(tid)
+        skin_map.push_str("\"")
+    }
+    let modes_s = modes.to_str()
+    let skin_s = skin_map.to_str()
+    let v2_key = theme_preference_storage_key()
+    let v1_key = legacy_theme_preference_storage_key()
+    let ps_key = personal_settings_storage_key()
+
+    let out = std.text.Builder.with_capacity(modes_s.len() + skin_s.len() + 1024)
+    out.push_str("// Generated by vaelstan-themes from the theme registry; do not edit.\n")
+    out.push_str("(function () {\n")
+    out.push_str("  function has(map, key) { return Object.prototype.hasOwnProperty.call(map, key); }\n")
+    out.push_str("  var modes = {$modes_s};\n")
+    out.push_str("  var skinThemes = {$skin_s};\n")
+    out.push_str("  try {\n")
+    out.push_str("    var preference = localStorage.getItem('$v2_key');\n")
+    out.push_str("    if (preference === null) {\n")
+    out.push_str("      var legacyTheme = localStorage.getItem('$v1_key');\n")
+    out.push_str("      var legacySkin = null;\n")
+    out.push_str("      try {\n")
+    out.push_str("        var settings = JSON.parse(localStorage.getItem('$ps_key'));\n")
+    out.push_str("        if (settings && typeof settings.skin === 'string') {\n")
+    out.push_str("          legacySkin = settings.skin;\n")
+    out.push_str("        }\n")
+    out.push_str("      } catch {}\n")
+    out.push_str("      if (legacyTheme && legacyTheme.indexOf('high-contrast-') === 0 && has(modes, legacyTheme)) {\n")
+    out.push_str("        preference = legacyTheme;\n")
+    out.push_str("      } else if (legacySkin && has(skinThemes, legacySkin) && has(modes, skinThemes[legacySkin])) {\n")
+    out.push_str("        preference = skinThemes[legacySkin];\n")
+    out.push_str("      } else if (legacyTheme && (legacyTheme === 'system' || has(modes, legacyTheme))) {\n")
+    out.push_str("        preference = legacyTheme;\n")
+    out.push_str("      } else {\n")
+    out.push_str("        preference = 'system';\n")
+    out.push_str("      }\n")
+    out.push_str("      try {\n")
+    out.push_str("        localStorage.setItem('$v2_key', preference);\n")
+    out.push_str("      } catch {}\n")
+    out.push_str("    }\n")
+    out.push_str("    if (preference && preference !== 'system' && has(modes, preference)) {\n")
+    out.push_str("      document.documentElement.setAttribute('data-vael-theme', preference);\n")
+    out.push_str("      document.documentElement.setAttribute('data-theme', modes[preference]);\n")
+    out.push_str("    }\n")
+    out.push_str("  } catch {}\n")
+    out.push_str("})();\n")
+    out.to_str()
+}
+
+/// Render the deterministic before-paint startup script for a theme set.
+pub fn generate_prepaint_js(themes: [Theme]) -> str fails { ThemeError } {
+    generate_prepaint_js_for(themes)?
+}
+
+/// Render the deterministic before-paint startup script for all 52 themes.
+pub fn generate_all_prepaint_js(themes: [Theme]) -> str fails { ThemeError } {
+    let reg = extended_registry()
+    let _ = picker_entries_for(themes, reg.view_of())?
+    generate_prepaint_js_for(themes)?
+}
+
+/// Fail with `ThemeError.CssDrift` unless the checked-in CSS snapshot matches.
+pub fn check_builtin_css_parity() fails { ThemeError } {
+    let themes = builtin_themes()?
+    let generated = generate_css(themes.view_of())?
+    if generated != embedded_css_snapshot() {
+        fail ThemeError.CssDrift
+    }
+}
+
+/// Fail unless core CSS, picker JSON, and prepaint JS snapshots all match.
+pub fn check_builtin_generated_parity() fails { ThemeError } {
+    let themes = builtin_themes()?
+    if generate_css(themes.view_of())? != embedded_css_snapshot() {
+        fail ThemeError.CssDrift
+    }
+    if generate_picker_json(themes.view_of())? != embedded_picker_snapshot() {
+        fail ThemeError.PickerDrift
+    }
+    if generate_prepaint_js(themes.view_of())? != embedded_prepaint_snapshot() {
+        fail ThemeError.PrepaintDrift
+    }
+}
+
+/// Fail unless the checked-in pack CSS snapshot matches.
+pub fn check_pack_css_parity() fails { ThemeError } {
+    let pack = pack_themes()?
+    if generate_pack_css(pack.view_of())? != embedded_pack_css_snapshot() {
+        fail ThemeError.PackCssDrift
+    }
+}
+
+/// Fail unless all core + pack generated snapshots match.
+pub fn check_all_generated_parity() fails { ThemeError } {
+    check_builtin_generated_parity()?
+    check_pack_css_parity()?
+    let themes = all_themes()?
+    if generate_all_picker_json(themes.view_of())? != embedded_all_picker_snapshot() {
+        fail ThemeError.AllPickerDrift
+    }
+    if generate_all_prepaint_js(themes.view_of())? != embedded_all_prepaint_snapshot() {
+        fail ThemeError.AllPrepaintDrift
+    }
+}

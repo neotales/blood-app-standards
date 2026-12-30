@@ -1,0 +1,11 @@
+Package {
+    name: "vaelstan.cli"
+    version: "0.0.1"
+    entry: "vaelstan.cli.main"
+    caps: [.Fs, .Env, .Stdio]
+    deps: [
+        Dep { name: "vaelstan.themes", caps: [] }
+        Dep { name: "vaelstan.command", caps: [] }
+        Dep { name: "vaelstan.shell_env", caps: [] }
+    ]
+}
